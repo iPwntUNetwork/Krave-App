@@ -2,13 +2,13 @@
 
 Location-based social app — profiles, photo galleries, nearby discovery, matching, real-time chat, and safety tools. Built to replace Skout (shutting down 18 Dec 2026).
 
-**Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL** (production) / SQLite (local dev) · JWT + bcrypt · Docker
+**Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL bundled in the production Docker image** (SQLite only for local dev) · JWT + bcrypt · Docker
 
 ---
 
 ## 🚀 Deploy it live (Railway — ~5 minutes, bundled Postgres)
 
-This is the fastest path to a public URL. Railway gives you a managed Postgres and runs the Dockerfile.
+This is the fastest path to a public URL. The Docker image runs KRAVE and its bundled PostgreSQL server together; Railway needs one persistent volume mounted at `/data`.
 
 ### 1. Connect the GitHub repository
 
@@ -16,22 +16,20 @@ The project is already hosted on GitHub. In Railway, connect the `iPwntUNetwork/
 
 ### 2. Create the Railway project
 
-1. Go to **[railway.app](https://railway.app)** → **New Project** → **Deploy from GitHub repo** → pick `Krave-App`
-2. In the same project: **New → Database → Add PostgreSQL**
-3. Open the **app service → Variables** and add:
+1. Go to **[railway.app](https://railway.app)** → **New Project** → **Deploy from GitHub repo** → pick `Krave-App`.
+2. Open the app service **Variables** and set:
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` *(reference the Postgres service)* |
-| `DATABASE_SSL` | `false` |
 | `JWT_SECRET` | output of `openssl rand -hex 32` |
-| `SEED_ON_EMPTY` | `false` (do not seed fake profiles in production) |
+| `POSTGRES_PASSWORD` | output of `openssl rand -hex 32` |
+| `SEED_ON_EMPTY` | `false` for public launch |
+| `ADMIN_EMAILS` | your admin email |
+| `APP_URL` | the generated Railway URL |
 
-4. **Settings → Networking → Generate Domain** — that's your live URL.
+Leave `DATABASE_URL` unset to use the PostgreSQL server bundled in the image. Add a persistent Railway volume mounted at `/data` (**Settings → Volumes**) before launching; it stores both the database cluster and uploaded photos. Then choose **Settings → Networking → Generate Domain**.
 
-Railway builds the Dockerfile, creates the schema, and serves the app. First boot takes ~2 minutes. Keep `SEED_ON_EMPTY=false` for a real public launch; only seed a throwaway development/test database (`NODE_ENV` must not be `production`).
-
-> **Photo uploads on Railway:** the container filesystem is ephemeral, so uploaded photos vanish on redeploy. For a real launch, add a volume mounted at `/data` (Settings → Volumes) — `UPLOADS_DIR=/data/uploads` is already wired. Or move uploads to S3/Cloudinary later.
+The entrypoint initializes the PostgreSQL cluster on first boot, runs schema migrations, then starts the app. First boot can take a few minutes. Do not remove the volume or the local database will be lost.
 
 ### 3. Verify
 
@@ -44,7 +42,7 @@ Open the URL and register a real 18+ account. Do not enable demo seeding on the 
 
 ---
 
-## 🐳 Deploy with bundled Postgres (Docker Compose — one box, cheapest)
+## 🐳 Deploy with bundled PostgreSQL (one Docker image/container)
 
 If you'd rather run everything on one VPS (Hetzner/DigitalOcean ~$6/mo):
 
@@ -56,19 +54,14 @@ nano .env                       # set JWT_SECRET + POSTGRES_PASSWORD (openssl ra
 docker compose up -d --build
 ```
 
-That starts **Postgres 16 + the app** on the same box:
-
-- App → `http://SERVER_IP:3000`
-- Postgres → internal network only, data in the `pgdata` Docker volume
-- Uploaded photos → `appdata` volume (`/data/uploads`)
-- Schema auto-created; demo seed is disabled by default
+The **same Docker image and container** runs the app plus PostgreSQL. PostgreSQL listens only on loopback; only the web app port is published. The `/data` volume persists the database cluster and photos. Schema migrations run automatically at startup; demo seeding is disabled in production.
 
 Put nginx/Caddy in front for HTTPS (Caddy is two lines: `caddy reverse-proxy --from yourdomain.com --to localhost:3000`).
 
 **Backups** (run nightly via cron):
 
 ```bash
-docker compose exec -T db pg_dump -U krave krave | gzip > /backups/krave-$(date +%F).sql.gz
+docker compose exec -T app pg_dump -U krave krave | gzip > /backups/krave-$(date +%F).sql.gz
 ```
 
 ---
@@ -77,36 +70,27 @@ docker compose exec -T db pg_dump -U krave krave | gzip > /backups/krave-$(date 
 
 ```bash
 fly launch --no-deploy                 # creates the app from fly.toml
-fly postgres create --name krave-db
-fly postgres attach krave-db           # sets DATABASE_URL
-fly secrets set JWT_SECRET=$(openssl rand -hex 32)
+fly volumes create krave_data --region syd --size 1
+fly secrets set JWT_SECRET=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 32)
 fly deploy
 ```
 
-`fly.toml` is preconfigured: 512MB shared CPU (free allowance), Sydney region, volume mounted at `/data`, health check on `/api/health`.
+`fly.toml` is preconfigured for Sydney, a persistent `/data` volume, and health checks. PostgreSQL runs inside the app image; do not attach a separate Fly Postgres cluster unless you also set `DATABASE_URL` to that external service.
 
 ---
 
 ## 💻 Run locally
 
-```bash
-# backend (SQLite — zero setup)
-cd client && npm install && npm run build
-cd ../server && npm install && npm start
-# → http://localhost:3000
-
-# frontend dev server with hot reload (optional)
-cd client && npm install && npm run dev
-```
-
-**Local demo data:** run `node seed.js` only against a local/test database; never seed the public database.
-
-To run locally against Postgres instead of SQLite:
+To get a realistic seeded demo backed by PostgreSQL (sample account: `demo@krave.app` / `demo1234`):
 
 ```bash
-DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false node seed.js
-DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false npm start
+cd server && npm install && npm run demo
+# open http://localhost:3000
 ```
+
+The demo script starts a local PostgreSQL cluster, creates the schema and sample profiles on an empty database, and runs the app. It stores local demo state in ignored `server/.demo-postgres/` and `server/.demo-uploads/` folders. This demo runner uses the development-only `embedded-postgres` package; the production Docker image bundles PostgreSQL from the OS packages.
+
+For lightweight backend development without PostgreSQL, run `npm start` with `NODE_ENV=development` and no `DATABASE_URL` (uses SQLite). To run against external Postgres, set `DATABASE_URL` and `DATABASE_SSL=false`.
 
 ---
 
@@ -114,7 +98,7 @@ DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false npm st
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | *(unset → SQLite)* | Postgres connection string. Setting it switches engines automatically. |
+| `DATABASE_URL` | *(unset in bundled Docker mode)* | Optional external Postgres URL. The Docker entrypoint supplies an internal URL when using its bundled server. |
 | `DATABASE_SSL` | `true` | Set `false` for local/Docker Postgres. |
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
 | `PORT` | `3000` | Injected by Railway/Fly automatically. |
@@ -123,7 +107,7 @@ DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false npm st
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
 
-**Production requires PostgreSQL.** Set `DATABASE_URL` to the managed Postgres connection string; the server now refuses to start in `NODE_ENV=production` if it is missing, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
+**Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
 ---
 
@@ -142,7 +126,7 @@ Browser suite (Playwright): auth flow, discovery, swiping, chat, photo gallery, 
 
 ## Features
 
-- **Auth** — email/password with bcrypt, JWT sessions (30 days), accepted via header / query / cookie so proxies can't break it
+- **Auth** — email/password with bcrypt, JWT sessions (30 days), bearer token passed in the Authorization header
 - **Profiles** — name, age, gender, bio, interests, suburb, GPS; **"Show me"** preference (everyone / women / men / non-binary)
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels with progress dots
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
@@ -213,8 +197,8 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 | Variable | Value |
 |---|---|
 | `JWT_SECRET` | `openssl rand -hex 32` output |
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
-| `DATABASE_SSL` | `false` |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 32` output (bundled PostgreSQL) |
+| `DATABASE_URL` | leave unset to use the bundled PostgreSQL server |
 | `SEED_ON_EMPTY` | `false` (only `true` for a throwaway test) |
 | `ADMIN_EMAILS` | your email (e.g. `you@example.com`) — gives you the Reports admin view in Profile |
 | `APP_URL` | your live URL (e.g. `https://krave.up.railway.app`) — used in password-reset emails |
@@ -232,4 +216,4 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 7. **Delete seed/demo users** if you ever seeded prod (or just use a fresh Postgres).
 8. Advertise on Skout **before** the 18th: KRAVE profile bio + group posts with your live URL.
 
-**Backups:** Railway Postgres = automatic. Self-hosted: `BACKUP_DIR=/backups ./scripts/backup.sh` nightly via cron.
+**Backups:** the bundled Postgres is stored on the `/data` volume. Schedule `BACKUP_DIR=/backups ./scripts/backup.sh` nightly (the script runs `pg_dump` through Compose). Keep an off-host copy; volume persistence is not a backup.

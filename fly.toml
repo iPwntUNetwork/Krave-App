@@ -1,8 +1,7 @@
 # KRAVE — Fly.io deployment (Sydney)
 #   fly launch --no-deploy
-#   fly postgres create --name krave-db
-#   fly postgres attach krave-db
-#   fly secrets set JWT_SECRET=$(openssl rand -hex 32)
+#   fly volumes create krave_data --region syd --size 1
+#   fly secrets set JWT_SECRET=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 32)
 #   fly deploy
 app = "krave"
 primary_region = "syd"
@@ -26,7 +25,7 @@ primary_region = "syd"
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  memory = "1024mb"
 
 [[mounts]]
   source = "krave_data"

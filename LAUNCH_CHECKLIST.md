@@ -9,7 +9,7 @@
 
 | Area | Status |
 |---|---|
-| **Stack** | React 18 + Vite · Express + Socket.io · Postgres (prod) / SQLite (dev) — one env var switches |
+| **Stack** | React 18 + Vite · Express + Socket.io · bundled PostgreSQL in the production Docker image / SQLite for local development |
 | **Auth** | bcrypt + JWT (30d), rate-limited, `trust proxy`, graceful shutdown |
 | **Profiles** | Name/age/gender/bio/interests/suburb, "Show me" preference, GPS distance |
 | **Photos** | Up to 6 per profile, client resize to 1024px JPEG, set-main/delete/reorder, carousel + dots |
@@ -36,11 +36,12 @@ Demo login (dev only): `demo@krave.app / demo1234`
 - [x] Password reset token flow (one-hour expiry, hashed token, single use); production email still requires Resend setup
 - [x] Admin reports list, resolve, ban/unban endpoints and Profile moderation view (`ADMIN_EMAILS`)
 - [x] Same-origin CORS default, removed URL-token auth, secure profile coordinates (precise coordinates returned only to owner)
-- [x] Production now fails fast unless `DATABASE_URL` points to PostgreSQL; SQLite is local-development fallback only
+- [x] Production Docker image bundles PostgreSQL; production fails fast unless the entrypoint supplies PostgreSQL `DATABASE_URL`; SQLite is local-development fallback only
+- [x] Added a seeded PostgreSQL demo runner (`cd server && npm run demo`) and started the live preview
 - [x] PWA icons, service worker, launch metadata; Railway/Fly port/deploy settings; backup script; env template and ignore rules
 - [x] Client production build succeeds; server source syntax checks pass
 
-**Not yet live / must be done by the operator:** configure Railway + Postgres and persistent `/data` volume; set real secrets and `APP_URL`; configure Resend and a verified sender; set `ADMIN_EMAILS`; register a custom domain if desired; run the end-to-end production smoke checks below. Runtime server integration testing was blocked in this sandbox because its native SQLite module could not fetch matching Node headers.
+**Not yet live / must be done by the operator:** deploy the bundled-Postgres image, attach a persistent `/data` volume, set real `JWT_SECRET` and `POSTGRES_PASSWORD`, configure Resend and a verified sender, set `ADMIN_EMAILS`, register a custom domain if desired, and run production smoke checks. PostgreSQL runtime smoke checks now pass in the live preview; Docker image build itself cannot be run in this sandbox (Docker CLI is not installed).
 
 ---
 
@@ -119,8 +120,8 @@ Demo login (dev only): `demo@krave.app / demo1234`
 - **Fix:** Restrict CORS, drop query-token, add `helmet`, set secure cookies. ~2 hrs.
 
 ### 15. No backups
-- Managed Postgres (Railway/Neon) = automatic backups ✅. Docker-compose Postgres = no backup script (README mentions `pg_dump` but no cron/script). SQLite mode = zero backup.
-- **Fix:** If using Railway Postgres, you're covered. If self-hosting, add nightly `pg_dump` cron + test restore. ~1 hr.
+- The bundled PostgreSQL cluster and uploads are stored on the persistent `/data` volume; that volume is not itself a backup.
+- **Fix:** `scripts/backup.sh` now dumps the bundled database via Compose. Schedule it nightly and retain an off-host copy; test restore before public launch.
 
 ---
 
@@ -145,15 +146,10 @@ Demo login (dev only): `demo@krave.app / demo1234`
 
 1. Push this repo to GitHub (already at `github.com/iPwntUNetwork/Krave-App` ✅)
 2. [railway.app](https://railway.app) → New Project → Deploy from GitHub → pick `Krave-App`
-3. Same project: New → Database → Add PostgreSQL
-4. App service → Variables:
-   - `DATABASE_URL` = `${{Postgres.DATABASE_URL}}`
-   - `DATABASE_SSL` = `false`
-   - `JWT_SECRET` = output of `openssl rand -hex 32`
-   - `SEED_ON_EMPTY` = `true` (first boot only, set `false` after)
-5. Settings → Networking → Generate Domain → that's your live URL
+3. App service → Variables: set `JWT_SECRET` and `POSTGRES_PASSWORD` from `openssl rand -hex 32`; leave `DATABASE_URL` blank to use the bundled server; keep `SEED_ON_EMPTY=false`.
+4. Add a persistent Volume at `/data` (Settings → Volumes). It stores both PostgreSQL and uploads.
+5. Settings → Networking → Generate Domain → that's your live URL.
 6. Verify: `curl https://YOUR-APP.up.railway.app/api/health` → `{"ok":true,...}`
-7. Add a Volume at `/data` (Settings → Volumes) so uploaded photos survive redeploys
 
 **Cost:** ~$5/mo on Railway. Fly.io (Sydney) is the alternative if you want lowest latency for Melbourne users.
 

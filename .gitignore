@@ -7,6 +7,8 @@ node_modules/
 *.db-shm
 .jwt-dev-secret
 server/public/uploads/
+server/.demo-postgres/
+server/.demo-uploads/
 client/dist/
 dist/
 .DS_Store
