@@ -1,5 +1,5 @@
 # KRAVE + bundled PostgreSQL production image.
-# PostgreSQL data and uploaded profile photos persist under /data (mount a volume there).
+# PostgreSQL data and uploaded profile photos persist under /data (attach a Railway Volume mounted at /data).
 
 # ---------- stage 1: build client ----------
 FROM node:20-bookworm-slim AS client-build
