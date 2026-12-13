@@ -1031,6 +1031,14 @@ input, select, textarea { font-family: inherit; }
 .admin-box { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin: 12px 0; }
 .admin-row { border-top: 1px solid var(--border); padding: 10px 0; font-size: 14px; }
 .admin-actions { display: flex; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+.admin-photo-list { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.admin-photo { width: 104px; font-size: 11px; color: var(--muted); }
+.admin-photo img { display: block; width: 104px; height: 104px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
+.admin-photo > div { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin-top: 4px; }
+.admin-subheading { margin: 16px 0 4px; }
+.admin-request-message { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0; }
+.support-card { max-height: calc(100dvh - 32px); overflow-y: auto; }
+
 
 /* ---------- profile entry points ---------- */
 .card-profile-link,
