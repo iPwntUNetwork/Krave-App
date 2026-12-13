@@ -1,5 +1,5 @@
 # KRAVE + bundled PostgreSQL production image.
-# PostgreSQL data and uploaded profile photos persist under /data (mount a volume there).
+# PostgreSQL data and uploaded profile photos persist under /data (attach a Railway Volume mounted at /data).
 
 # ---------- stage 1: build client ----------
 FROM node:20-bookworm-slim AS client-build
@@ -36,6 +36,5 @@ RUN chmod +x /usr/local/bin/krave-entrypoint \
     && chown -R postgres:postgres /data/postgres \
     && chown -R node:node /data/uploads
 
-VOLUME ["/data"]
 EXPOSE 3000
 ENTRYPOINT ["/usr/local/bin/krave-entrypoint"]
