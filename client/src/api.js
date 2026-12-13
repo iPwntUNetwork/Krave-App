@@ -32,11 +32,7 @@ export function setToken(t) {
 
 async function req(path, options = {}) {
   const token = getToken();
-  // Pass the token via header AND query string so a proxy that drops one
-  // of them still lets the request authenticate.
-  const url = token
-    ? `${API}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
-    : API + path;
+  const url = API + path;
 
   let res;
   try {
@@ -44,7 +40,7 @@ async function req(path, options = {}) {
       ...options,
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}`, 'X-Auth-Token': token } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },
     });
@@ -68,8 +64,11 @@ export async function health() {
 export const api = {
   register: (body) => req('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
   login: (body) => req('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  forgotPassword: (email) => req('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPassword: (token, password) => req('/auth/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
   me: () => req('/me'),
   updateMe: (body) => req('/me', { method: 'PUT', body: JSON.stringify(body) }),
+  deleteAccount: () => req('/me', { method: 'DELETE' }),
   discover: (params) => req('/discover?' + new URLSearchParams(params)),
   swipe: (userId, type) => req('/swipe', { method: 'POST', body: JSON.stringify({ userId, type }) }),
   matches: () => req('/matches'),
@@ -85,4 +84,8 @@ export const api = {
   block: (userId) => req('/block', { method: 'POST', body: JSON.stringify({ userId }) }),
   report: (userId, reason, details) =>
     req('/report', { method: 'POST', body: JSON.stringify({ userId, reason, details }) }),
+  adminReports: () => req('/admin/reports'),
+  adminResolveReport: (id) => req(`/admin/reports/${id}/resolve`, { method: 'POST' }),
+  adminBan: (id) => req(`/admin/users/${id}/ban`, { method: 'POST' }),
+  adminUnban: (id) => req(`/admin/users/${id}/unban`, { method: 'POST' }),
 };

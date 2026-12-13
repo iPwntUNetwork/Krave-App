@@ -10,7 +10,8 @@ const db = require('./db');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: true } });
+const corsOrigins = (process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
+const io = new Server(server, { cors: { origin: corsOrigins.length ? corsOrigins : false } });
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = process.env.PORT || 3000;
@@ -38,7 +39,21 @@ const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, 'public', 'up
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 app.set('trust proxy', 1);
-app.use(cors());
+// CORS: same-origin by default; explicitly allow configured origins only.
+// The client is served from this origin, so cross-origin access is disabled by
+// default. Explicitly allow only configured origins when a separate client is used.
+app.use(cors(corsOrigins.length ? { origin: corsOrigins } : { origin: false }));
+if (IS_PROD && (!process.env.CORS_ORIGIN || process.env.CORS_ORIGIN.trim() === '*')) {
+  console.warn('[security] CORS_ORIGIN is unset or wildcard; cross-origin requests are disabled by default.');
+}
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (IS_PROD) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  next();
+});
 app.use(express.json({ limit: '8mb' }));
 
 // request log (quiet in production except errors)
@@ -88,9 +103,6 @@ function signToken(user) {
 function extractToken(req) {
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ')) return h.slice(7);
-  if (req.query.token) return String(req.query.token);
-  const xt = req.headers['x-auth-token'];
-  if (xt) return String(xt);
   const cookie = req.headers.cookie || '';
   const m = cookie.match(/(?:^|;\s*)krave_token=([^;]+)/);
   if (m) return decodeURIComponent(m[1]);
@@ -102,7 +114,25 @@ async function auth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Not logged in' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
+    const me = await db.get('SELECT id, is_banned FROM users WHERE id = ?', [req.user.id]).catch(() => null);
+    if (!me) return res.status(401).json({ error: 'Account not found' });
+    if (me.is_banned) return res.status(403).json({ error: 'This account has been suspended. Contact support if you think this is a mistake.' });
     db.run("UPDATE users SET last_active = datetime('now') WHERE id = ?", [req.user.id]).catch(() => {});
+    next();
+  } catch {
+    return res.status(401).json({ error: 'Invalid session' });
+  }
+}
+
+async function adminAuth(req, res, next) {
+  const token = extractToken(req);
+  if (!token) return res.status(401).json({ error: 'Not logged in' });
+  try {
+    const payload = jwt.verify(token, JWT_SECRET);
+    const me = await db.get('SELECT * FROM users WHERE id = ?', [payload.id]);
+    if (!me || !isAdminUser(me)) return res.status(403).json({ error: 'Admin access required' });
+    req.user = payload;
+    req.adminUser = me;
     next();
   } catch {
     return res.status(401).json({ error: 'Invalid session' });
@@ -135,8 +165,6 @@ async function publicUser(u) {
     gender: u.gender,
     bio: u.bio,
     interests,
-    lat: u.lat,
-    lng: u.lng,
     city: u.city,
     avatar_url: u.avatar_url || gallery[0] || '',
     photos: gallery,
@@ -165,24 +193,63 @@ async function blockedIds(userId) {
   return new Set(rows.map((r) => r.id));
 }
 
+async function isMatch(a, b) {
+  const ab = await db.get("SELECT 1 AS ok FROM likes WHERE from_user = ? AND to_user = ? AND type = 'like'", [a, b]);
+  if (!ab) return false;
+  const ba = await db.get("SELECT 1 AS ok FROM likes WHERE from_user = ? AND to_user = ? AND type = 'like'", [b, a]);
+  return !!ba;
+}
+
+function isAdminUser(userRow) {
+  if (!userRow) return false;
+  if (userRow.is_admin) return true;
+  const admins = (process.env.ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return admins.includes(String(userRow.email || '').toLowerCase());
+}
+
+async function sendResetEmail(toEmail, resetUrl) {
+  const key = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM || 'KRAVE <noreply@localhost>';
+  if (!key) {
+    console.log(`[password-reset] (no RESEND_API_KEY — link logged) to=${toEmail} url=${resetUrl}`);
+    return;
+  }
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from, to: [toEmail],
+        subject: 'Reset your KRAVE password',
+        html: `<p>Hi,</p><p>Tap below to reset your KRAVE password (link expires in 1 hour):</p><p><a href="${resetUrl}">${resetUrl}</a></p><p>If you didn't request this, ignore this email.</p>`,
+      }),
+    });
+    if (!res.ok) console.error('[password-reset] Resend failed:', res.status, await res.text().catch(() => ''));
+  } catch (e) {
+    console.error('[password-reset] email error:', e.message);
+  }
+}
+
 // ---------- auth routes ----------
 app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
-  const { email, password, name, age, gender, bio, interests, lat, lng, city, avatar_url } = req.body || {};
+  const { email, password, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me } = req.body || {};
   if (!email || !password || !name) return res.status(400).json({ error: 'Email, password and name are required' });
   if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'That email address looks invalid' });
+  const ageNum = age != null && age !== '' ? parseInt(age, 10) : NaN;
+  if (!Number.isFinite(ageNum) || ageNum < 18 || ageNum > 99) return res.status(400).json({ error: 'You must be 18 or older to use KRAVE' });
 
   const existing = await db.get('SELECT id FROM users WHERE email = ?', [email.toLowerCase()]);
   if (existing) return res.status(409).json({ error: 'An account with that email already exists' });
 
   const info = await db.run(
-    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       email.toLowerCase(),
       bcrypt.hashSync(password, 10),
       String(name).slice(0, 60),
-      age ? parseInt(age) : null,
+      ageNum,
       gender || '',
       bio || '',
       JSON.stringify(Array.isArray(interests) ? interests : []),
@@ -190,6 +257,7 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
       lng != null ? parseFloat(lng) : null,
       city || '',
       avatar_url || '',
+      ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
     ]
   );
   const user = await db.get('SELECT * FROM users WHERE id = ?', [info.lastInsertRowid]);
@@ -204,6 +272,88 @@ app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
   res.json({ token: signToken(user), user: await publicUser(user) });
+}));
+
+// ---------- password reset ----------
+app.post('/api/auth/forgot', authLimiter, ah(async (req, res) => {
+  const { email } = req.body || {};
+  // Always return ok (don't leak whether email exists)
+  if (email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    const user = await db.get('SELECT * FROM users WHERE email = ?', [email.toLowerCase()]);
+    if (user) {
+      const crypto = require('crypto');
+      const raw = crypto.randomBytes(32).toString('hex');
+      const hash = crypto.createHash('sha256').update(raw).digest('hex');
+      const expires = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+      await db.run('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0', [user.id]).catch(() => {});
+      await db.run('INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)', [user.id, hash, expires]);
+      const base = (process.env.APP_URL || '').replace(/\/$/, '');
+      const url = base ? `${base}/#reset=${raw}` : `/#reset=${raw}`;
+      await sendResetEmail(user.email, url);
+    }
+  }
+  res.json({ ok: true });
+}));
+
+app.post('/api/auth/reset', authLimiter, ah(async (req, res) => {
+  const { token, password } = req.body || {};
+  if (!token || !password) return res.status(400).json({ error: 'Token and new password are required' });
+  if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+  const crypto = require('crypto');
+  const hash = crypto.createHash('sha256').update(String(token)).digest('hex');
+  const row = await db.get('SELECT * FROM password_resets WHERE token_hash = ? AND used = 0', [hash]);
+  if (!row) return res.status(400).json({ error: 'This reset link is invalid or has been used' });
+  const exp = new Date(row.expires_at).getTime();
+  if (Number.isFinite(exp) && exp < Date.now()) return res.status(400).json({ error: 'This reset link has expired — request a new one' });
+  await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [bcrypt.hashSync(password, 10), row.user_id]);
+  await db.run('UPDATE password_resets SET used = 1 WHERE id = ?', [row.id]);
+  res.json({ ok: true });
+}));
+
+// ---------- account deletion ----------
+app.delete('/api/me', auth, ah(async (req, res) => {
+  const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+  if (!me) return res.status(404).json({ error: 'User not found' });
+  const photos = await db.all('SELECT url FROM photos WHERE user_id = ?', [me.id]).catch(() => []);
+  for (const ph of photos) {
+    if (ph.url && ph.url.startsWith('/uploads/')) {
+      try { fs.unlinkSync(path.join(uploadsDir, path.basename(ph.url))); } catch { /* gone */ }
+    }
+  }
+  if (me.avatar_url && me.avatar_url.startsWith('/uploads/')) {
+    try { fs.unlinkSync(path.join(uploadsDir, path.basename(me.avatar_url))); } catch { /* gone */ }
+  }
+  await db.run('DELETE FROM users WHERE id = ?', [me.id]);
+  res.json({ ok: true });
+}));
+
+// ---------- admin (reports moderation) ----------
+app.get('/api/admin/reports', adminAuth, ah(async (req, res) => {
+  const rows = await db.all(
+    `SELECT r.*, ru.name AS reporter_name, tu.name AS reported_name, tu.email AS reported_email
+     FROM reports r
+     JOIN users ru ON ru.id = r.reporter_id
+     JOIN users tu ON tu.id = r.reported_id
+     ORDER BY r.resolved ASC, r.created_at DESC LIMIT 200`
+  );
+  res.json(rows.map((r) => ({ ...r, created_at: isoTime(r.created_at) })));
+}));
+
+app.post('/api/admin/reports/:id/resolve', adminAuth, ah(async (req, res) => {
+  await db.run('UPDATE reports SET resolved = 1 WHERE id = ?', [parseInt(req.params.id)]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/users/:id/ban', adminAuth, ah(async (req, res) => {
+  const id = parseInt(req.params.id);
+  if (!id || id === req.adminUser.id) return res.status(400).json({ error: 'Invalid user' });
+  await db.run('UPDATE users SET is_banned = 1 WHERE id = ?', [id]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/admin/users/:id/unban', adminAuth, ah(async (req, res) => {
+  await db.run('UPDATE users SET is_banned = 0 WHERE id = ?', [parseInt(req.params.id)]);
+  res.json({ ok: true });
 }));
 
 app.get('/api/health', ah(async (req, res) => {
@@ -222,7 +372,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
      AND NOT EXISTS (SELECT 1 FROM likes WHERE from_user = ? AND to_user = l.from_user)`,
     [me.id, me.id]
   );
-  res.json({ ...(await publicUser(me)), email: me.email, incoming_likes: Number(incoming.c) });
+  res.json({ ...(await publicUser(me)), email: me.email, lat: me.lat, lng: me.lng, incoming_likes: Number(incoming.c) });
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
@@ -230,12 +380,16 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
 
+  if (age != null && age !== '') {
+    const a = parseInt(age, 10);
+    if (!Number.isFinite(a) || a < 18 || a > 99) return res.status(400).json({ error: 'Age must be between 18 and 99' });
+  }
   await db.run(
     `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?
      WHERE id = ?`,
     [
       name ?? me.name,
-      age != null ? parseInt(age) : me.age,
+      age != null && age !== '' ? parseInt(age) : me.age,
       gender ?? me.gender,
       bio ?? me.bio,
       JSON.stringify(Array.isArray(interests) ? interests : JSON.parse(me.interests || '[]')),
@@ -366,6 +520,8 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
   const otherId = parseInt(req.params.userId);
   const other = await db.get('SELECT * FROM users WHERE id = ?', [otherId]);
   if (!other) return res.status(404).json({ error: 'User not found' });
+  if ((await blockedIds(req.user.id)).has(otherId)) return res.status(403).json({ error: 'You cannot access this conversation' });
+  if (!(await isMatch(req.user.id, otherId))) return res.status(403).json({ error: 'You can only access conversations with matches' });
   await db.run('UPDATE messages SET read = 1 WHERE sender_id = ? AND receiver_id = ?', [otherId, req.user.id]);
   const messages = await db.all(
     `SELECT * FROM messages
@@ -384,6 +540,8 @@ app.post('/api/messages/:userId', auth, writeLimiter, ah(async (req, res) => {
   const text = ((req.body && req.body.text) || '').trim();
   if (!text) return res.status(400).json({ error: 'Message cannot be empty' });
   if (text.length > 2000) return res.status(400).json({ error: 'Message too long' });
+  if ((await blockedIds(req.user.id)).has(otherId)) return res.status(403).json({ error: 'You cannot message this person' });
+  if (!(await isMatch(req.user.id, otherId))) return res.status(403).json({ error: 'You can only message people you have matched with' });
   const info = await db.run('INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)', [req.user.id, otherId, text]);
   const msg = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
   const payload = { ...msg, created_at: isoTime(msg.created_at) };
@@ -612,11 +770,13 @@ app.post('/api/report', auth, writeLimiter, ah(async (req, res) => {
 }));
 
 // ---------- realtime ----------
-io.use((socket, next) => {
-  const token = (socket.handshake.auth && socket.handshake.auth.token) || socket.handshake.query.token;
+io.use(async (socket, next) => {
+  const token = socket.handshake.auth && socket.handshake.auth.token;
   if (!token) return next(new Error('No token'));
   try {
     socket.user = jwt.verify(token, JWT_SECRET);
+    const account = await db.get('SELECT id, is_banned FROM users WHERE id = ?', [socket.user.id]);
+    if (!account || account.is_banned) return next(new Error('Account unavailable'));
     next();
   } catch {
     next(new Error('Invalid token'));
@@ -661,6 +821,9 @@ io.on('connection', async (socket) => {
     const t = (text || '').trim();
     if (!t || !toUserId || t.length > 2000) return;
     try {
+      const targetId = parseInt(toUserId, 10);
+      if ((await blockedIds(socket.user.id)).has(targetId)) return;
+      if (!(await isMatch(socket.user.id, targetId))) return;
       const info = await db.run('INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)', [socket.user.id, parseInt(toUserId), t]);
       const msg = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
       const payload = { ...msg, created_at: isoTime(msg.created_at) };
@@ -671,8 +834,13 @@ io.on('connection', async (socket) => {
     }
   });
 
-  socket.on('typing', ({ toUserId, isTyping } = {}) => {
+  socket.on('typing', async ({ toUserId, isTyping } = {}) => {
     if (!toUserId) return;
+    try {
+      const targetId = parseInt(toUserId, 10);
+      if ((await blockedIds(socket.user.id)).has(targetId)) return;
+      if (!(await isMatch(socket.user.id, targetId))) return;
+    } catch { return; }
     io.to(`user:${toUserId}`).emit('typing', { fromUserId: socket.user.id, isTyping: !!isTyping });
   });
 });
@@ -707,8 +875,8 @@ async function start() {
     await db.migrate();
     console.log('Postgres schema ready');
   }
-  // seed demo data on an empty database in production (first boot convenience)
-  if (process.env.SEED_ON_EMPTY === 'true') {
+  // Demo seeding is opt-in and never runs on production deployments.
+  if (!IS_PROD && process.env.SEED_ON_EMPTY === 'true') {
     const row = await db.get('SELECT COUNT(*) AS c FROM users');
     if (Number(row.c) === 0) {
       const { seed } = require('./seed');

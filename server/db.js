@@ -9,7 +9,13 @@
 const path = require('path');
 const fs = require('fs');
 
-const usePostgres = !!process.env.DATABASE_URL;
+const usePostgres = Boolean(process.env.DATABASE_URL);
+
+// Never silently launch a public deployment against an ephemeral/local SQLite
+// file. Production must be explicitly connected to PostgreSQL via DATABASE_URL.
+if (process.env.NODE_ENV === 'production' && !usePostgres) {
+  throw new Error('DATABASE_URL is required in production. Attach a PostgreSQL database before starting KRAVE.');
+}
 
 // ---------------------------------------------------------------------------
 // SQLite
@@ -78,23 +84,33 @@ CREATE TABLE IF NOT EXISTS reports (
   reported_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   reason TEXT NOT NULL,
   details TEXT DEFAULT '',
+  resolved INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
 `);
 
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
   if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
+  if (!cols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0');
+  if (!cols.includes('is_banned')) db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0');
+  const rcols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
+  if (!rcols.includes('resolved')) db.exec('ALTER TABLE reports ADD COLUMN resolved INTEGER DEFAULT 0');
 
-  // SQLite has no RETURNING support in older syntax we rely on for `id`,
-  // and `INSERT OR REPLACE`/`OR IGNORE` are SQLite-only. Both engines accept
-  // these translations:
+  // Keep SQLite's native INSERT OR REPLACE / INSERT OR IGNORE semantics.
+  // The Postgres adapter translates those statements to ON CONFLICT clauses.
   function translate(sql) {
-    return sql
-      .replace(/INSERT OR REPLACE INTO likes/gi, 'INSERT INTO likes')
-      .replace(/INSERT OR IGNORE INTO blocks/gi, 'INSERT INTO blocks');
+    return sql;
   }
-  // note: for SQLite the ON CONFLICT upserts are appended by callers when needed
 
   return {
     engine: 'sqlite',
@@ -211,8 +227,21 @@ CREATE TABLE IF NOT EXISTS reports (
   reported_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   reason TEXT NOT NULL,
   details TEXT DEFAULT '',
+  resolved INTEGER DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS password_resets (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INTEGER DEFAULT 0;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;
 `);
     },
   };

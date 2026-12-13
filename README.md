@@ -2,42 +2,34 @@
 
 Location-based social app — profiles, photo galleries, nearby discovery, matching, real-time chat, and safety tools. Built to replace Skout (shutting down 18 Dec 2026).
 
-**Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL** (production) / SQLite (local dev) · JWT + bcrypt · Docker
+**Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL bundled in the production Docker image** (SQLite only for local dev) · JWT + bcrypt · Docker
 
 ---
 
 ## 🚀 Deploy it live (Railway — ~5 minutes, bundled Postgres)
 
-This is the fastest path to a public URL. Railway gives you a managed Postgres and runs the Dockerfile.
+This is the fastest path to a public URL. The Docker image runs KRAVE and its bundled PostgreSQL server together; Railway needs one persistent volume mounted at `/data`.
 
-### 1. Push this folder to GitHub
+### 1. Connect the GitHub repository
 
-```bash
-cd krave
-git init && git add -A && git commit -m "KRAVE — ready to deploy"
-# create an empty repo on github.com, then:
-git remote add origin https://github.com/YOURNAME/krave.git
-git push -u origin main
-```
+The project is already hosted on GitHub. In Railway, connect the `iPwntUNetwork/Krave-App` repository and deploy the active launch branch (or merge it into your production branch first).
 
 ### 2. Create the Railway project
 
-1. Go to **[railway.app](https://railway.app)** → **New Project** → **Deploy from GitHub repo** → pick `krave`
-2. In the same project: **New → Database → Add PostgreSQL**
-3. Open the **app service → Variables** and add:
+1. Go to **[railway.app](https://railway.app)** → **New Project** → **Deploy from GitHub repo** → pick `Krave-App`.
+2. Open the app service **Variables** and set:
 
 | Variable | Value |
 |---|---|
-| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` *(reference the Postgres service)* |
-| `DATABASE_SSL` | `false` |
 | `JWT_SECRET` | output of `openssl rand -hex 32` |
-| `SEED_ON_EMPTY` | `true` (first launch seeds demo users; set `false` later) |
+| `POSTGRES_PASSWORD` | output of `openssl rand -hex 32` |
+| `SEED_ON_EMPTY` | `false` for public launch |
+| `ADMIN_EMAILS` | your admin email |
+| `APP_URL` | the generated Railway URL |
 
-4. **Settings → Networking → Generate Domain** — that's your live URL.
+Leave `DATABASE_URL` unset to use the PostgreSQL server bundled in the image. Add a persistent Railway volume mounted at `/data` (**Settings → Volumes**) before launching; it stores both the database cluster and uploaded photos. Then choose **Settings → Networking → Generate Domain**.
 
-Railway builds the Dockerfile, creates the schema, seeds the demo data, and serves the app. First boot takes ~2 minutes.
-
-> **Photo uploads on Railway:** the container filesystem is ephemeral, so uploaded photos vanish on redeploy. For a real launch, add a volume mounted at `/data` (Settings → Volumes) — `UPLOADS_DIR=/data/uploads` is already wired. Or move uploads to S3/Cloudinary later.
+The entrypoint initializes the PostgreSQL cluster on first boot, runs schema migrations, then starts the app. First boot can take a few minutes. Do not remove the volume or the local database will be lost.
 
 ### 3. Verify
 
@@ -46,11 +38,11 @@ curl https://YOUR-APP.up.railway.app/api/health
 # {"ok":true,"app":"KRAVE","engine":"postgres",...}
 ```
 
-Open the URL and log in with **demo@krave.app / demo1234**.
+Open the URL and register a real 18+ account. Do not enable demo seeding on the public database.
 
 ---
 
-## 🐳 Deploy with bundled Postgres (Docker Compose — one box, cheapest)
+## 🐳 Deploy with bundled PostgreSQL (one Docker image/container)
 
 If you'd rather run everything on one VPS (Hetzner/DigitalOcean ~$6/mo):
 
@@ -62,19 +54,14 @@ nano .env                       # set JWT_SECRET + POSTGRES_PASSWORD (openssl ra
 docker compose up -d --build
 ```
 
-That starts **Postgres 16 + the app** on the same box:
-
-- App → `http://SERVER_IP:3000`
-- Postgres → internal network only, data in the `pgdata` Docker volume
-- Uploaded photos → `appdata` volume (`/data/uploads`)
-- Schema auto-created, demo data auto-seeded on first boot
+The **same Docker image and container** runs the app plus PostgreSQL. PostgreSQL listens only on loopback; only the web app port is published. The `/data` volume persists the database cluster and photos. Schema migrations run automatically at startup; demo seeding is disabled in production.
 
 Put nginx/Caddy in front for HTTPS (Caddy is two lines: `caddy reverse-proxy --from yourdomain.com --to localhost:3000`).
 
 **Backups** (run nightly via cron):
 
 ```bash
-docker compose exec -T db pg_dump -U krave krave | gzip > /backups/krave-$(date +%F).sql.gz
+docker compose exec -T app pg_dump -U krave krave | gzip > /backups/krave-$(date +%F).sql.gz
 ```
 
 ---
@@ -83,35 +70,27 @@ docker compose exec -T db pg_dump -U krave krave | gzip > /backups/krave-$(date 
 
 ```bash
 fly launch --no-deploy                 # creates the app from fly.toml
-fly postgres create --name krave-db
-fly postgres attach krave-db           # sets DATABASE_URL
-fly secrets set JWT_SECRET=$(openssl rand -hex 32)
+fly volumes create krave_data --region syd --size 1
+fly secrets set JWT_SECRET=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 32)
 fly deploy
 ```
 
-`fly.toml` is preconfigured: 512MB shared CPU (free allowance), Sydney region, volume mounted at `/data`, health check on `/api/health`.
+`fly.toml` is preconfigured for Sydney, a persistent `/data` volume, and health checks. PostgreSQL runs inside the app image; do not attach a separate Fly Postgres cluster unless you also set `DATABASE_URL` to that external service.
 
 ---
 
 ## 💻 Run locally
 
-```bash
-# backend (SQLite — zero setup)
-cd server && npm install && node seed.js && npm start
-# → http://localhost:3000
-
-# frontend dev server with hot reload (optional)
-cd client && npm install && npm run dev
-```
-
-**Demo login:** `demo@krave.app` / `demo1234`
-
-To run locally against Postgres instead of SQLite:
+To get a realistic seeded demo backed by PostgreSQL (sample account: `demo@krave.app` / `demo1234`):
 
 ```bash
-DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false node seed.js
-DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false npm start
+cd server && npm install && npm run demo
+# open http://localhost:3000
 ```
+
+The demo script starts a local PostgreSQL cluster, creates the schema and sample profiles on an empty database, and runs the app. It stores local demo state in ignored `server/.demo-postgres/` and `server/.demo-uploads/` folders. This demo runner uses the development-only `embedded-postgres` package; the production Docker image bundles PostgreSQL from the OS packages.
+
+For lightweight backend development without PostgreSQL, run `npm start` with `NODE_ENV=development` and no `DATABASE_URL` (uses SQLite). To run against external Postgres, set `DATABASE_URL` and `DATABASE_SSL=false`.
 
 ---
 
@@ -119,16 +98,16 @@ DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false npm st
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | *(unset → SQLite)* | Postgres connection string. Setting it switches engines automatically. |
+| `DATABASE_URL` | *(unset in bundled Docker mode)* | Optional external Postgres URL. The Docker entrypoint supplies an internal URL when using its bundled server. |
 | `DATABASE_SSL` | `true` | Set `false` for local/Docker Postgres. |
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
 | `PORT` | `3000` | Injected by Railway/Fly automatically. |
-| `SEED_ON_EMPTY` | `false` | Seed demo users when the database is empty (first deploy). |
+| `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
 | `UPLOADS_DIR` | `server/public/uploads` | Where profile photos are written. Use a volume path in production. |
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
 
-**One env var switches databases.** No `DATABASE_URL` → SQLite file. With it → Postgres. Same SQL, same API, same tests.
+**Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
 ---
 
@@ -147,7 +126,7 @@ Browser suite (Playwright): auth flow, discovery, swiping, chat, photo gallery, 
 
 ## Features
 
-- **Auth** — email/password with bcrypt, JWT sessions (30 days), accepted via header / query / cookie so proxies can't break it
+- **Auth** — email/password with bcrypt, JWT sessions (30 days), bearer token passed in the Authorization header
 - **Profiles** — name, age, gender, bio, interests, suburb, GPS; **"Show me"** preference (everyone / women / men / non-binary)
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels with progress dots
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
@@ -178,7 +157,10 @@ Browser suite (Playwright): auth flow, discovery, swiping, chat, photo gallery, 
 | GET | `/api/search` | Browse/search users: `?q&distance&minAge&maxAge&interests&sort&online` |
 | GET | `/api/interests` | Most popular interests (for filter chips) |
 | GET | `/api/matches` | Matches + unread counts |
-| GET / POST | `/api/messages/:userId` | Conversation / send |
+| GET / POST | `/api/messages/:userId` | Matched conversation / send |
+| POST | `/api/auth/forgot`, `/api/auth/reset` | Password reset flow |
+| DELETE | `/api/me` | Delete account and associated data |
+| GET / POST | `/api/admin/reports` and moderation routes | Admin-only report review / ban controls |
 | POST | `/api/block`, `/api/report` | Safety |
 
 Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
@@ -192,7 +174,7 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 - ✅ Rate limiting on auth + write endpoints
 - ✅ Graceful shutdown (SIGTERM) — safe for container restarts
 - ✅ Request logging (quiet in prod, errors always logged)
-- ✅ `SEED_ON_EMPTY` first-boot seeding
+- ✅ `SEED_ON_EMPTY` opt-in test seeding (disabled for public launches)
 - ✅ Multi-stage Dockerfile (~slim final image)
 - ✅ Health endpoint with DB check
 - ✅ Static assets with long cache, HTML no-cache (instant deploys)
@@ -205,3 +187,33 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 3. **Redis adapter** for Socket.io when running multiple app instances
 4. **Email** — password reset, verification
 5. **Legal** — 18+ gate, terms, privacy policy (required for app stores)
+
+---
+
+## 🚨 Launch runbook (Dec 2026 — Skout shutdown 18 Dec)
+
+**Before you advertise, set these Railway variables:**
+
+| Variable | Value |
+|---|---|
+| `JWT_SECRET` | `openssl rand -hex 32` output |
+| `POSTGRES_PASSWORD` | `openssl rand -hex 32` output (bundled PostgreSQL) |
+| `DATABASE_URL` | leave unset to use the bundled PostgreSQL server |
+| `SEED_ON_EMPTY` | `false` (only `true` for a throwaway test) |
+| `ADMIN_EMAILS` | your email (e.g. `you@example.com`) — gives you the Reports admin view in Profile |
+| `APP_URL` | your live URL (e.g. `https://krave.up.railway.app`) — used in password-reset emails |
+| `RESEND_API_KEY` | *(optional)* Resend API key for password-reset emails. Without it, reset links are logged to server console only. |
+| `EMAIL_FROM` | e.g. `KRAVE <noreply@yourdomain.com>` |
+| `CORS_ORIGIN` | optional allowed origin(s) if hosting frontend separately; same-origin needs no CORS |
+
+**Launch checklist:**
+1. Deploy to Railway (steps above), add a Volume at `/data` for photos.
+2. Verify `curl https://YOUR-APP/api/health` → `{"ok":true}`.
+3. Register a test account (18+), swipe, match, chat — confirm strangers **cannot** message you without a match.
+4. Test Forgot password → reset link (check server logs if no Resend key).
+5. Log in as your `ADMIN_EMAILS` account → Profile → Reports (empty = working).
+6. Test on a real phone: install via Share → Add to Home Screen.
+7. **Delete seed/demo users** if you ever seeded prod (or just use a fresh Postgres).
+8. Advertise on Skout **before** the 18th: KRAVE profile bio + group posts with your live URL.
+
+**Backups:** the bundled Postgres is stored on the `/data` volume. Schedule `BACKUP_DIR=/backups ./scripts/backup.sh` nightly (the script runs `pg_dump` through Compose). Keep an off-host copy; volume persistence is not a backup.

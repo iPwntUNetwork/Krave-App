@@ -1,34 +1,41 @@
-# KRAVE — production image
-# Multi-stage: build the React client, then run the API + static build in a slim image.
+# KRAVE + bundled PostgreSQL production image.
+# PostgreSQL data and uploaded profile photos persist under /data (mount a volume there).
 
 # ---------- stage 1: build client ----------
-FROM node:20-alpine AS client-build
+FROM node:20-bookworm-slim AS client-build
 WORKDIR /app/client
 COPY client/package*.json ./
 RUN npm ci
 COPY client/ ./
 RUN npm run build
 
-# ---------- stage 2: server ----------
-FROM node:20-alpine
+# ---------- stage 2: app + PostgreSQL ----------
+FROM node:20-bookworm-slim
+ENV NODE_ENV=production \
+    PORT=3000 \
+    DATA_DIR=/data \
+    PGDATA=/data/postgres \
+    UPLOADS_DIR=/data/uploads
+
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+       postgresql postgresql-client python3 make g++ ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /app /data/postgres /data/uploads \
+    && chown -R node:node /app /data/uploads \
+    && chown -R postgres:postgres /data/postgres
+
 WORKDIR /app
-ENV NODE_ENV=production
-
-# better-sqlite3 needs build tools when no prebuilt binary matches; keep alpine slim
-RUN apk add --no-cache python3 make g++
-
 COPY server/package*.json ./server/
 RUN cd server && npm ci --omit=dev
-
 COPY server/ ./server/
 COPY --from=client-build /app/client/dist ./client/dist
+COPY scripts/docker-entrypoint.sh /usr/local/bin/krave-entrypoint
+RUN chmod +x /usr/local/bin/krave-entrypoint \
+    && mkdir -p /data/postgres /data/uploads \
+    && chown -R postgres:postgres /data/postgres \
+    && chown -R node:node /data/uploads
 
-# persistent data (SQLite mode) + uploaded photos
-ENV DATA_DIR=/data
-ENV UPLOADS_DIR=/data/uploads
-RUN mkdir -p /data/uploads
 VOLUME ["/data"]
-
 EXPOSE 3000
-WORKDIR /app/server
-CMD ["node", "index.js"]
+ENTRYPOINT ["/usr/local/bin/krave-entrypoint"]

@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
+    "demo": "node scripts/demo.mjs",
     "seed": "node seed.js",
     "test:db": "node scripts/db-check.js"
   },
