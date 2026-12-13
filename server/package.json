@@ -1,0 +1,26 @@
+{
+  "name": "krave-server",
+  "version": "1.0.0",
+  "description": "KRAVE \u2014 Hookups, Party, Play. Location-based social app backend (Skout replacement MVP)",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "seed": "node seed.js",
+    "test:db": "node scripts/db-check.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.3.0",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "pg": "^8.23.1",
+    "socket.io": "^4.7.5"
+  },
+  "devDependencies": {
+    "embedded-postgres": "^19.0.0-beta.20"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

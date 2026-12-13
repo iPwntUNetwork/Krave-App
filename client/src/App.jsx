@@ -1,0 +1,1239 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { io } from 'socket.io-client';
+import { api, getToken, setToken } from './api';
+
+const CITIES = [
+  { name: 'Melbourne CBD', lat: -37.8136, lng: 144.9631 },
+  { name: 'Fitzroy', lat: -37.7982, lng: 144.9784 },
+  { name: 'Brunswick', lat: -37.7651, lng: 144.9606 },
+  { name: 'Richmond', lat: -37.8246, lng: 144.9937 },
+  { name: 'South Yarra', lat: -37.8386, lng: 144.9923 },
+  { name: 'St Kilda', lat: -37.8678, lng: 144.9769 },
+  { name: 'Footscray', lat: -37.8014, lng: 144.9014 },
+  { name: 'Northcote', lat: -37.7667, lng: 144.9972 },
+  { name: 'Prahran', lat: -37.85, lng: 144.99 },
+  { name: 'Carlton', lat: -37.8067, lng: 144.968 },
+  { name: 'Sydney', lat: -33.8688, lng: 151.2093 },
+  { name: 'Brisbane', lat: -27.4698, lng: 153.0251 },
+  { name: 'Perth', lat: -31.9505, lng: 115.8605 },
+  { name: 'Adelaide', lat: -34.9285, lng: 138.6007 },
+];
+
+function Avatar({ user, size = 48, className = '' }) {
+  const initials = (user?.name || '?')
+    .split(' ')
+    .map((w) => w[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  if (user?.avatar_url) {
+    return <img src={user.avatar_url} alt={user.name} className={`avatar ${className}`} style={{ width: size, height: size }} />;
+  }
+  return (
+    <div className={`avatar avatar-fallback ${className}`} style={{ width: size, height: size, fontSize: size * 0.38 }}>
+      {initials}
+    </div>
+  );
+}
+
+function timeAgo(iso) {
+  if (!iso) return '';
+  const diff = Date.now() - new Date(iso.replace(' ', 'T')).getTime();
+  const mins = Math.floor(diff / 60000);
+  if (mins < 1) return 'now';
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 7) return `${days}d`;
+  return new Date(iso.replace(' ', 'T')).toLocaleDateString();
+}
+
+function fmtTime(iso) {
+  return new Date(iso.replace(' ', 'T')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+// Photo carousel with tap-left/tap-right navigation and progress dots
+function PhotoCarousel({ photos, name, className = '', onTap }) {
+  const [idx, setIdx] = useState(0);
+  const list = photos && photos.length ? photos : [];
+  if (!list.length) {
+    return (
+      <div className={`carousel carousel-empty ${className}`} onClick={onTap}>
+        <div className="carousel-initial">{(name || '?')[0]}</div>
+      </div>
+    );
+  }
+  // NOTE: the parent card captures the pointer for drag gestures, so the carousel
+  // can't rely on getting pointerup. Tap detection happens on pointerdown, and the
+  // card's drag threshold (90px) means small taps never trigger a swipe.
+  const onDown = (e) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const right = e.clientX - rect.left > rect.width / 2;
+    setIdx((i) => Math.min(list.length - 1, Math.max(0, i + (right ? 1 : -1))));
+  };
+  return (
+    <div className={`carousel ${className}`} onPointerDown={onDown}>
+      <img src={list[idx]} alt={`${name} photo ${idx + 1}`} draggable={false} />
+      {list.length > 1 && (
+        <>
+          <div className="carousel-dots">
+            {list.map((u, i) => <span key={u + i} className={i === idx ? 'on' : ''} />)}
+          </div>
+          <div className="carousel-count">{idx + 1}/{list.length}</div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// Downscale any picked image to a square-ish JPEG <=1024px before upload
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith('image/')) return reject(new Error('Please choose an image file'));
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const max = 1024;
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const w = Math.round(img.width * scale);
+      const h = Math.round(img.height * scale);
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
+    img.src = url;
+  });
+}
+
+// ---------------- Auth ----------------
+function AuthScreen({ onAuth }) {
+  const [mode, setMode] = useState('login');
+  const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', city: CITIES[0].name, bio: '', interests: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      let res;
+      if (mode === 'register') {
+        const city = CITIES.find((c) => c.name === form.city) || CITIES[0];
+        res = await api.register({
+          email: form.email,
+          password: form.password,
+          name: form.name,
+          age: form.age ? parseInt(form.age) : null,
+          gender: form.gender,
+          bio: form.bio,
+          interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
+          lat: city.lat,
+          lng: city.lng,
+          city: city.name,
+        });
+      } else {
+        res = await api.login({ email: form.email, password: form.password });
+      }
+      await onAuth(res.token);
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  };
+
+  const demo = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.login({ email: 'demo@krave.app', password: 'demo1234' });
+      await onAuth(res.token);
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="auth-screen">
+      <div className="auth-hero">
+        <img src="/banner.png" alt="KRAVE — Hookups, Party, Play" className="auth-banner" />
+      </div>
+      <div className="auth-card">
+        <div className="auth-tabs">
+          <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Log in</button>
+          <button className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Sign up</button>
+        </div>
+        <form onSubmit={submit} className="form">
+          {mode === 'register' && (
+            <>
+              <label>Name<input value={form.name} onChange={(e) => set('name', e.target.value)} required placeholder="Your first name" /></label>
+              <div className="form-row">
+                <label>Age<input type="number" min="18" max="99" value={form.age} onChange={(e) => set('age', e.target.value)} placeholder="29" /></label>
+                <label>Gender
+                  <select value={form.gender} onChange={(e) => set('gender', e.target.value)}>
+                    <option value="">Prefer not to say</option>
+                    <option>Female</option>
+                    <option>Male</option>
+                    <option>Non-binary</option>
+                  </select>
+                </label>
+              </div>
+              <label>Show me
+          <select value={form.show_me} onChange={(e) => set('show_me', e.target.value)}>
+            <option value="everyone">Everyone</option>
+            <option value="women">Women</option>
+            <option value="men">Men</option>
+            <option value="nonbinary">Non-binary people</option>
+          </select>
+        </label>
+        <label>Suburb / city
+                <select value={form.city} onChange={(e) => set('city', e.target.value)}>
+                  {CITIES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+                </select>
+              </label>
+              <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="3" placeholder="Tell people a bit about yourself…" /></label>
+              <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
+            </>
+          )}
+          <label>Email<input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required placeholder="you@example.com" /></label>
+          <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required placeholder="••••••••" /></label>
+          {error && <div className="error">{error}</div>}
+          <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Log in'}</button>
+        </form>
+        <button className="btn-ghost btn-block" onClick={demo} disabled={busy}>▶ Try the demo account</button>
+        <p className="auth-note">Demo: demo@krave.app / demo1234 · build 3</p>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Discover ----------------
+function DiscoverScreen({ me, onOpenChat }) {
+  const [users, setUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [filters, setFilters] = useState({ maxDistance: 25, minAge: 18, maxAge: 99 });
+  const [draft, setDraft] = useState(filters);
+  const [showFilters, setShowFilters] = useState(false);
+  const [drag, setDrag] = useState({ x: 0, active: false, startX: 0 });
+  const [leaving, setLeaving] = useState(null);
+  const [match, setMatch] = useState(null);
+  const [error, setError] = useState('');
+  const [safetyFor, setSafetyFor] = useState(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      setUsers(await api.discover(filters));
+    } catch (e) {
+      setError(e.message);
+    }
+    setLoading(false);
+  }, [filters]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const top = users[0];
+
+  const swipe = (type) => {
+    if (!top || leaving) return;
+    const user = top;
+    setLeaving(type === 'like' ? 'right' : 'left');
+    setTimeout(async () => {
+      setUsers((u) => u.slice(1));
+      setLeaving(null);
+      setDrag({ x: 0, active: false, startX: 0 });
+      try {
+        const res = await api.swipe(user.id, type);
+        if (res.matched) setMatch(res.match);
+      } catch { /* ignore */ }
+    }, 260);
+  };
+
+  const onPointerDown = (e) => {
+    if (!top) return;
+    // Don't hijack taps on buttons inside the card (safety menu, etc.)
+    if (e.target.closest('button, a, input, select, textarea')) return;
+    try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+    setDrag({ x: 0, active: true, startX: e.clientX });
+  };
+  const onPointerMove = (e) => {
+    if (drag.active) setDrag((d) => ({ ...d, x: e.clientX - d.startX }));
+  };
+  const onPointerUp = () => {
+    if (!drag.active) return;
+    if (drag.x > 90) swipe('like');
+    else if (drag.x < -90) swipe('pass');
+    else setDrag({ x: 0, active: false, startX: 0 });
+  };
+
+  const cardStyle = leaving
+    ? { transform: `translateX(${leaving === 'right' ? '120%' : '-120%'}) rotate(${leaving === 'right' ? 12 : -12}deg)`, transition: 'transform 0.26s ease-in' }
+    : { transform: `translateX(${drag.x}px) rotate(${drag.x * 0.06}deg)`, transition: drag.active ? 'none' : 'transform 0.25s ease' };
+
+  return (
+    <div className="discover">
+      <div className="discover-head">
+        <h2>Discover</h2>
+        <button className="btn-ghost btn-small" onClick={() => setShowFilters((s) => !s)}>⚙ Filters</button>
+      </div>
+
+      {showFilters && (
+        <div className="filters">
+          <label>Max distance: <strong>{draft.maxDistance} km</strong></label>
+          <input type="range" min="5" max="100" value={draft.maxDistance} onChange={(e) => setDraft({ ...draft, maxDistance: +e.target.value })} />
+          <div className="form-row">
+            <label>Age from<input type="number" min="18" max="99" value={draft.minAge} onChange={(e) => setDraft({ ...draft, minAge: +e.target.value })} /></label>
+            <label>Age to<input type="number" min="18" max="99" value={draft.maxAge} onChange={(e) => setDraft({ ...draft, maxAge: +e.target.value })} /></label>
+          </div>
+          <button className="btn-primary btn-block" onClick={() => { setFilters(draft); setShowFilters(false); }}>Apply filters</button>
+        </div>
+      )}
+
+      {error && <div className="error">{error}</div>}
+
+      {loading ? (
+        <div className="empty">Finding people near you…</div>
+      ) : !top ? (
+        <div className="empty">
+          <div className="empty-emoji">🎉</div>
+          <h3>You're all caught up</h3>
+          <p>No more people nearby right now. Try widening your filters or check back later.</p>
+          <button className="btn-primary" onClick={() => { setFilters({ maxDistance: 100, minAge: 18, maxAge: 99 }); setDraft({ maxDistance: 100, minAge: 18, maxAge: 99 }); }}>Show everyone within 100 km</button>
+        </div>
+      ) : (
+        <>
+          <div className="card-stack">
+            {users[1] && (
+              <div className="card card-behind">
+                <div className="card-photo">
+                  {users[1].avatar_url ? <img src={users[1].avatar_url} alt="" /> : <Avatar user={users[1]} size={110} />}
+                </div>
+                <div className="card-body">
+                  <div className="card-title">{users[1].name}, {users[1].age}</div>
+                </div>
+              </div>
+            )}
+            <div
+              className="card"
+              style={cardStyle}
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+            >
+              <div className="stamp stamp-like" style={{ opacity: drag.x > 20 ? Math.min(1, drag.x / 80) : 0 }}>LIKE</div>
+              <div className="stamp stamp-pass" style={{ opacity: drag.x < -20 ? Math.min(1, -drag.x / 80) : 0 }}>PASS</div>
+              <div className="card-photo">
+                <PhotoCarousel photos={top.photos} name={top.name} className="card-carousel" />
+              </div>
+              <div className="card-body">
+                <div className="card-title">
+                  {top.name}, {top.age}
+                  {top.online && <span className="online-dot" title="Active now" />}
+                </div>
+                <div className="card-city">
+                  {top.online && <span className="online-text">Active now · </span>}
+                  {top.distance_km != null && <span className="distance">{top.distance_km} km away</span>}
+                  {top.city && <span> · 📍 {top.city}</span>}
+                </div>
+                <button
+                  className="card-safety"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); setSafetyFor(top); }}
+                  aria-label="Safety options"
+                >⋮</button>
+                {top.bio && <p className="card-bio">{top.bio}</p>}
+                {top.interests?.length > 0 && (
+                  <div className="chips">{top.interests.map((i) => <span key={i} className="chip">{i}</span>)}</div>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="actions">
+            <button className="btn-pass" onClick={() => swipe('pass')} aria-label="Pass">✕</button>
+            <button className="btn-like" onClick={() => swipe('like')} aria-label="Like">♥</button>
+          </div>
+          <p className="hint">Drag the card or tap ♥ / ✕</p>
+          {safetyFor && (
+            <SafetySheet
+              user={safetyFor}
+              onClose={() => setSafetyFor(null)}
+              onBlocked={() => {
+                const blockedId = safetyFor.id;
+                setSafetyFor(null);
+                setUsers((list) => list.filter((u) => u.id !== blockedId));
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {match && (
+        <div className="modal-overlay">
+          <div className="modal match-modal">
+            <h2>It's a match! 🎉</h2>
+            <div className="match-avatars">
+              <Avatar user={me} size={92} />
+              <span className="match-heart">♥</span>
+              <Avatar user={match} size={92} />
+            </div>
+            <p>You and {match.name} liked each other.</p>
+            <button className="btn-primary btn-block" onClick={() => { setMatch(null); onOpenChat(match.id); }}>Send a message</button>
+            <button className="btn-ghost btn-block" onClick={() => setMatch(null)}>Keep swiping</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---------------- Search (Skout-style browse) ----------------
+function SearchScreen({ me, onOpenProfile }) {
+  const [q, setQ] = useState('');
+  const [debouncedQ, setDebouncedQ] = useState('');
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [popular, setPopular] = useState([]);
+  const [filters, setFilters] = useState({
+    minAge: 18,
+    maxAge: 99,
+    distance: 100,
+    interests: [],
+    sort: 'distance',
+    online: false,
+  });
+  const [draft, setDraft] = useState(filters);
+
+  // debounce the search box
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQ(q), 300);
+    return () => clearTimeout(t);
+  }, [q]);
+
+  useEffect(() => {
+    api.interests().then(setPopular).catch(() => {});
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const params = {
+        minAge: filters.minAge,
+        maxAge: filters.maxAge,
+        distance: filters.distance,
+        sort: filters.sort,
+      };
+      if (debouncedQ) params.q = debouncedQ;
+      if (filters.interests.length) params.interests = filters.interests.join(',');
+      if (filters.online) params.online = '1';
+      setResults(await api.search(params));
+    } catch (e) {
+      setError(e.message);
+    }
+    setLoading(false);
+  }, [debouncedQ, filters]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const toggleInterest = (name) => {
+    setFilters((f) => ({
+      ...f,
+      interests: f.interests.includes(name)
+        ? f.interests.filter((i) => i !== name)
+        : [...f.interests, name],
+    }));
+  };
+
+  const activeFilterCount =
+    (filters.minAge !== 18 ? 1 : 0) +
+    (filters.maxAge !== 99 ? 1 : 0) +
+    (filters.distance !== 100 ? 1 : 0) +
+    filters.interests.length +
+    (filters.online ? 1 : 0);
+
+  return (
+    <div className="search-screen">
+      <div className="discover-head">
+        <h2>Search</h2>
+        <button className="btn-ghost btn-small" onClick={() => { setDraft(filters); setShowFilters((s) => !s); }}>
+          ⚙ Filters{activeFilterCount ? ` (${activeFilterCount})` : ''}
+        </button>
+      </div>
+
+      <div className="search-box">
+        <span className="search-icon">🔍</span>
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search names, interests, suburbs…"
+          aria-label="Search users"
+        />
+        {q && <button className="search-clear" onClick={() => setQ('')} aria-label="Clear search">✕</button>}
+      </div>
+
+      {showFilters && (
+        <div className="filters">
+          <label>Max distance: <strong>{draft.distance} km</strong></label>
+          <input type="range" min="1" max="100" value={draft.distance}
+            onChange={(e) => setDraft({ ...draft, distance: +e.target.value })} />
+          <div className="form-row">
+            <label>Age from<input type="number" min="18" max="99" value={draft.minAge}
+              onChange={(e) => setDraft({ ...draft, minAge: +e.target.value })} /></label>
+            <label>Age to<input type="number" min="18" max="99" value={draft.maxAge}
+              onChange={(e) => setDraft({ ...draft, maxAge: +e.target.value })} /></label>
+          </div>
+          <label className="checkbox-row">
+            <input type="checkbox" checked={draft.online}
+              onChange={(e) => setDraft({ ...draft, online: e.target.checked })} />
+            <span>Online now only</span>
+          </label>
+          <div className="sort-row">
+            <span className="sort-label">Sort by</span>
+            <div className="sort-pills">
+              {[['distance', 'Nearest'], ['active', 'Active'], ['new', 'Newest']].map(([key, label]) => (
+                <button key={key} className={'sort-pill' + (draft.sort === key ? ' on' : '')}
+                  onClick={() => setDraft({ ...draft, sort: key })}>{label}</button>
+              ))}
+            </div>
+          </div>
+          <button className="btn-primary btn-block" onClick={() => { setFilters(draft); setShowFilters(false); }}>
+            Apply filters
+          </button>
+        </div>
+      )}
+
+      {popular.length > 0 && (
+        <div className="interest-chips">
+          <span className="interest-chips-label">Interests</span>
+          <div className="chips chips-wrap">
+            {popular.map((i) => (
+              <button
+                key={i.name}
+                className={'chip chip-btn' + (filters.interests.includes(i.name) ? ' on' : '')}
+                onClick={() => toggleInterest(i.name)}
+              >
+                {i.name}
+              </button>
+            ))}
+          </div>
+          {filters.interests.length > 0 && (
+            <button className="clear-interests" onClick={() => setFilters((f) => ({ ...f, interests: [] }))}>
+              Clear interests
+            </button>
+          )}
+        </div>
+      )}
+
+      {error && <div className="error">{error}</div>}
+
+      {loading ? (
+        <div className="empty">Searching…</div>
+      ) : !results.length ? (
+        <div className="empty">
+          <div className="empty-emoji">🔍</div>
+          <h3>No one found</h3>
+          <p>Try widening the distance, clearing interests, or searching a different name or suburb.</p>
+        </div>
+      ) : (
+        <>
+          <p className="search-count">{results.length} {results.length === 1 ? 'person' : 'people'} found</p>
+          <div className="search-grid">
+            {results.map((u) => (
+              <button key={u.id} className={'search-card' + (u.my_action === 'pass' ? ' passed' : '')} onClick={() => onOpenProfile(u)}>
+                <div className="search-card-photo">
+                  {u.avatar_url
+                    ? <img src={u.avatar_url} alt={u.name} />
+                    : <div className="search-card-initial">{u.name[0]}</div>}
+                  {u.online && <span className="online-dot search-online" title="Active now" />}
+                  {u.my_action === 'like' && <span className="search-badge liked">♥</span>}
+                  {u.my_action === 'pass' && <span className="search-badge passed">✕</span>}
+                  {u.distance_km != null && <span className="search-distance">{u.distance_km} km</span>}
+                </div>
+                <div className="search-card-body">
+                  <div className="search-card-name">{u.name}, {u.age}</div>
+                  {u.city && <div className="search-card-city">📍 {u.city}</div>}
+                  {u.shared_interests.length > 0 ? (
+                    <div className="search-card-tags">
+                      {u.shared_interests.slice(0, 2).map((i) => (
+                        <span key={i} className="tag-match">{i}</span>
+                      ))}
+                    </div>
+                  ) : u.interests.length > 0 ? (
+                    <div className="search-card-tags">
+                      {u.interests.slice(0, 2).map((i) => (
+                        <span key={i} className="tag-muted">{i}</span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ---------------- Public profile sheet (opened from search) ----------------
+function ProfileSheet({ user, onClose, onLike, onPass, busy }) {
+  const [idx, setIdx] = useState(0);
+  const photos = user.photos && user.photos.length ? user.photos : [];
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="profile-sheet" onClick={(e) => e.stopPropagation()}>
+        <button className="sheet-close" onClick={onClose} aria-label="Close">✕</button>
+
+        <div className="sheet-photo">
+          {photos.length ? (
+            <PhotoCarousel photos={photos} name={user.name} />
+          ) : (
+            <div className="carousel carousel-empty"><div className="carousel-initial">{user.name[0]}</div></div>
+          )}
+        </div>
+
+        <div className="sheet-info">
+          <div className="sheet-name">
+            {user.name}, {user.age}
+            {user.online && <span className="online-text sheet-active"> · Active now</span>}
+          </div>
+          <div className="sheet-meta">
+            {user.distance_km != null && <span>{user.distance_km} km away</span>}
+            {user.city && <span> · 📍 {user.city}</span>}
+          </div>
+          {user.bio && <p className="sheet-bio">{user.bio}</p>}
+          {user.interests?.length > 0 && (
+            <div className="chips chips-wrap">
+              {user.interests.map((i) => <span key={i} className="chip">{i}</span>)}
+            </div>
+          )}
+        </div>
+
+        <div className="sheet-actions">
+          {user.my_action === 'like' ? (
+            <div className="sheet-liked-state">💘 You liked {user.name} — waiting for them to like back</div>
+          ) : (
+            <>
+              <button className="btn-pass" onClick={onPass} disabled={busy} aria-label="Pass">✕</button>
+              <button className="btn-like" onClick={onLike} disabled={busy} aria-label="Like">♥</button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Safety: block & report ----------------
+const REPORT_REASONS = ['Fake profile / catfish', 'Inappropriate photos', 'Harassment or abuse', 'Spam or scam', 'Underage', 'Something else'];
+
+function SafetySheet({ user, onClose, onBlocked }) {
+  const [mode, setMode] = useState('menu'); // menu | report
+  const [reason, setReason] = useState(REPORT_REASONS[0]);
+  const [details, setDetails] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const block = async () => {
+    if (!window.confirm(`Block ${user.name}? They will disappear from your matches and you won't see each other again.`)) return;
+    setBusy(true);
+    try {
+      await api.block(user.id);
+      onBlocked();
+    } catch (e) {
+      alert(e.message);
+      setBusy(false);
+    }
+  };
+
+  const report = async () => {
+    setBusy(true);
+    try {
+      await api.report(user.id, reason, details);
+      alert('Thanks — our team will review this report.');
+      onClose();
+    } catch (e) {
+      alert(e.message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal sheet" onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ marginTop: 0 }}>{mode === 'menu' ? `Safety options` : `Report ${user.name}`}</h3>
+        {mode === 'menu' ? (
+          <>
+            <button className="btn-ghost btn-block" onClick={() => setMode('report')}>⚠️ Report {user.name}</button>
+            <button className="btn-danger btn-block" onClick={block} disabled={busy}>
+              🚫 Block {user.name}
+            </button>
+            <button className="btn-ghost btn-block" onClick={onClose}>Cancel</button>
+          </>
+        ) : (
+          <>
+            <div className="form" style={{ textAlign: 'left' }}>
+              <label>Reason
+                <select value={reason} onChange={(e) => setReason(e.target.value)}>
+                  {REPORT_REASONS.map((r) => <option key={r}>{r}</option>)}
+                </select>
+              </label>
+              <label>Details (optional)
+                <textarea rows="3" value={details} onChange={(e) => setDetails(e.target.value)} placeholder="Anything that helps us review this" />
+              </label>
+            </div>
+            <button className="btn-primary btn-block" onClick={report} disabled={busy}>{busy ? 'Sending…' : 'Submit report'}</button>
+            <button className="btn-ghost btn-block" onClick={() => setMode('menu')}>Back</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Likes (who liked you) ----------------
+function LikesScreen({ onLikedBack, onGoDiscover }) {
+  const [likes, setLikes] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [busyId, setBusyId] = useState(null);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      setLikes(await api.likes());
+    } catch (e) {
+      setError(e.message);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => { load(); }, [load]);
+
+  const likeBack = async (u) => {
+    setBusyId(u.id);
+    try {
+      const res = await api.swipe(u.id, 'like');
+      setLikes((l) => l.filter((x) => x.id !== u.id));
+      onLikedBack(res);
+    } catch (e) {
+      setError(e.message);
+    }
+    setBusyId(null);
+  };
+
+  const pass = async (u) => {
+    setBusyId(u.id);
+    try {
+      await api.swipe(u.id, 'pass');
+      setLikes((l) => l.filter((x) => x.id !== u.id));
+    } catch (e) {
+      setError(e.message);
+    }
+    setBusyId(null);
+  };
+
+  if (loading) return <div className="empty">Loading…</div>;
+  if (!likes.length) {
+    return (
+      <div className="empty">
+        <div className="empty-emoji">🔥</div>
+        <h3>No likes yet</h3>
+        <p>People who swipe right on you will show up here so you can match back instantly.</p>
+        <button className="btn-primary" style={{ marginTop: 14 }} onClick={onGoDiscover}>Start swiping</button>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h2 className="screen-title">Likes you</h2>
+      {error && <div className="error">{error}</div>}
+      <div className="likes-grid">
+        {likes.map((u) => (
+          <div key={u.id} className="like-card">
+            <div className="like-card-photo">
+              {u.avatar_url ? <img src={u.avatar_url} alt={u.name} /> : <div className="like-card-initial">{u.name[0]}</div>}
+              {u.online && <span className="like-online" title="Active now" />}
+            </div>
+            <div className="like-card-body">
+              <div className="like-card-name">{u.name}, {u.age}</div>
+              {u.city && <div className="like-card-city">{u.city}</div>}
+              {u.bio && <div className="like-card-bio">{u.bio}</div>}
+              <div className="like-card-actions">
+                <button className="btn-pass-sm" onClick={() => pass(u)} disabled={busyId === u.id}>✕</button>
+                <button className="btn-like-sm" onClick={() => likeBack(u)} disabled={busyId === u.id}>♥</button>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Matches ----------------
+function MatchesScreen({ matches, onOpenChat }) {
+  if (!matches.length) {
+    return (
+      <div className="empty">
+        <div className="empty-emoji">💬</div>
+        <h3>No matches yet</h3>
+        <p>When you and someone else both swipe right, you'll match and can start chatting here.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="matches-list">
+      <h2 className="screen-title">Matches</h2>
+      {matches.map((m) => (
+        <button key={m.id} className="match-row" onClick={() => onOpenChat(m.id)}>
+          <span className="match-avatar-wrap">
+            <Avatar user={m} size={56} />
+            {m.online && <span className="online-dot match-online" title="Active now" />}
+          </span>
+          <div className="match-info">
+            <div className="match-name">{m.name}, {m.age}</div>
+            <div className="match-preview">
+              {m.last_message ? (m.last_message.from_me ? 'You: ' : '') + m.last_message.text : 'Say hello! 👋'}
+            </div>
+          </div>
+          <div className="match-side">
+            {m.last_message && <span className="match-time">{timeAgo(m.last_message.created_at)}</span>}
+            {m.unread > 0 && <span className="badge">{m.unread}</span>}
+          </div>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// ---------------- Chat ----------------
+function ChatScreen({ userId, socket, onBack }) {
+  const [data, setData] = useState({ user: null, messages: [] });
+  const [text, setText] = useState('');
+  const [typing, setTyping] = useState(false);
+  const [safety, setSafety] = useState(false);
+  const bottomRef = useRef(null);
+  const typingTimeout = useRef(null);
+
+  useEffect(() => {
+    api.conversation(userId).then(setData).catch(() => {});
+  }, [userId]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onMsg = (msg) => {
+      if (msg.conversationWith === userId || msg.sender_id === userId || msg.receiver_id === userId) {
+        setData((d) => ({ ...d, messages: [...d.messages, msg] }));
+      }
+    };
+    const onTyping = ({ fromUserId, isTyping }) => {
+      if (fromUserId === userId) setTyping(isTyping);
+    };
+    socket.on('message:new', onMsg);
+    socket.on('typing', onTyping);
+    return () => {
+      socket.off('message:new', onMsg);
+      socket.off('typing', onTyping);
+    };
+  }, [socket, userId]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [data.messages, typing]);
+
+  const send = () => {
+    const t = text.trim();
+    if (!t) return;
+    setText('');
+    socket?.emit('message:send', { toUserId: userId, text: t });
+    socket?.emit('typing', { toUserId: userId, isTyping: false });
+  };
+
+  const onChange = (e) => {
+    setText(e.target.value);
+    socket?.emit('typing', { toUserId: userId, isTyping: true });
+    clearTimeout(typingTimeout.current);
+    typingTimeout.current = setTimeout(() => socket?.emit('typing', { toUserId: userId, isTyping: false }), 1500);
+  };
+
+  const other = data.user;
+  return (
+    <div className="chat-screen">
+      <div className="chat-header">
+        <button className="btn-ghost btn-small" onClick={onBack}>← Back</button>
+        {other && (
+          <>
+            <Avatar user={other} size={40} />
+            <div className="chat-header-info">
+              <div className="chat-header-name">{other.name}, {other.age}</div>
+              <div className="chat-header-sub">
+                {typing ? 'typing…' : other.online ? <span className="online-text">Active now</span> : other.city || 'Offline'}
+              </div>
+            </div>
+            <button className="safety-btn" onClick={() => setSafety(true)} aria-label="Safety options">⋮</button>
+          </>
+        )}
+      </div>
+      {safety && other && (
+        <SafetySheet
+          user={other}
+          onClose={() => setSafety(false)}
+          onBlocked={() => { setSafety(false); onBack(); }}
+        />
+      )}
+      <div className="chat-messages">
+        {data.messages.map((m) => (
+          <div key={m.id} className={`bubble-row ${m.sender_id === userId ? 'other' : 'mine'}`}>
+            <div className="bubble">
+              <div>{m.text}</div>
+              <div className="bubble-time">{fmtTime(m.created_at)}</div>
+            </div>
+          </div>
+        ))}
+        {typing && <div className="typing-dots"><span /><span /><span /></div>}
+        <div ref={bottomRef} />
+      </div>
+      <div className="chat-input">
+        <input
+          value={text}
+          onChange={onChange}
+          onKeyDown={(e) => e.key === 'Enter' && send()}
+          placeholder="Type a message…"
+        />
+        <button className="btn-primary" onClick={send}>Send</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- Profile ----------------
+function ProfileScreen({ me, onUpdate, onLogout }) {
+  const [form, setForm] = useState({
+    name: me.name || '',
+    age: me.age || '',
+    gender: me.gender || '',
+    bio: me.bio || '',
+    interests: (me.interests || []).join(', '),
+    city: me.city || '',
+    lat: me.lat ?? '',
+    lng: me.lng ?? '',
+    show_me: me.show_me || 'everyone',
+  });
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const fileRef = useRef(null);
+
+  const pickPhoto = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoBusy(true);
+    setError('');
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      await api.uploadPhoto(dataUrl);
+      await onUpdate();
+    } catch (err) {
+      setError(err.message);
+    }
+    setPhotoBusy(false);
+  };
+
+  const removePhoto = async (url) => {
+    if (!window.confirm('Remove this photo?')) return;
+    setPhotoBusy(true);
+    try {
+      await api.deletePhoto(url);
+      await onUpdate();
+    } catch (err) {
+      setError(err.message);
+    }
+    setPhotoBusy(false);
+  };
+
+  const makeMain = async (url) => {
+    const rest = (me.photos || []).filter((u) => u !== url);
+    setPhotoBusy(true);
+    try {
+      await api.reorderPhotos([url, ...rest]);
+      await onUpdate();
+    } catch (err) {
+      setError(err.message);
+    }
+    setPhotoBusy(false);
+  };
+
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  const onCity = (name) => {
+    const c = CITIES.find((x) => x.name === name);
+    setForm((f) => ({ ...f, city: name, lat: c ? c.lat : f.lat, lng: c ? c.lng : f.lng }));
+  };
+
+  const useMyLocation = () => {
+    if (!navigator.geolocation) return alert('Geolocation is not supported on this device');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => setForm((f) => ({ ...f, lat: pos.coords.latitude.toFixed(5), lng: pos.coords.longitude.toFixed(5), city: f.city || 'Current location' })),
+      () => alert('Could not get your location')
+    );
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    setSaved(false);
+    try {
+      await api.updateMe({
+        name: form.name,
+        age: form.age ? parseInt(form.age) : null,
+        gender: form.gender,
+        bio: form.bio,
+        interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
+        lat: form.lat === '' ? null : parseFloat(form.lat),
+        lng: form.lng === '' ? null : parseFloat(form.lng),
+        city: form.city,
+        show_me: form.show_me,
+      });
+      await onUpdate();
+      setSaved(true);
+    } catch (e) {
+      setError(e.message);
+    }
+    setSaving(false);
+  };
+
+  return (
+    <div className="profile">
+      <h2 className="screen-title">Your profile</h2>
+      <div className="profile-head">
+        <Avatar user={me} size={84} />
+        <div>
+          <div className="profile-name">{me.name}, {me.age}</div>
+          <div className="profile-email">{me.email}</div>
+        </div>
+      </div>
+
+      <div className="gallery-section">
+        <div className="gallery-head">
+          <span>Photos</span>
+          <span className="gallery-count">{(me.photos || []).length}/6</span>
+        </div>
+        {!(me.photos || []).length && (
+          <div className="photo-nudge">Add a photo — profiles with photos get far more matches 💘</div>
+        )}
+        <div className="gallery-grid">
+          {(me.photos || []).map((url, i) => (
+            <div key={url} className="gallery-item">
+              <img src={url} alt={`Photo ${i + 1}`} />
+              {i === 0 && <span className="gallery-main-tag">Main</span>}
+              <button className="gallery-remove" onClick={() => removePhoto(url)} aria-label="Remove photo">✕</button>
+              {i !== 0 && (
+                <button className="gallery-make-main" onClick={() => makeMain(url)} disabled={photoBusy}>Set main</button>
+              )}
+            </div>
+          ))}
+          {(me.photos || []).length < 6 && (
+            <button className="gallery-add" onClick={() => fileRef.current?.click()} disabled={photoBusy}>
+              {photoBusy ? '…' : '+'}
+              <span>{photoBusy ? 'Uploading' : 'Add photo'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" className="hidden-input" onChange={pickPhoto} />
+      <div className="form">
+        <label>Name<input value={form.name} onChange={(e) => set('name', e.target.value)} /></label>
+        <div className="form-row">
+          <label>Age<input type="number" min="18" max="99" value={form.age} onChange={(e) => set('age', e.target.value)} /></label>
+          <label>Gender
+            <select value={form.gender} onChange={(e) => set('gender', e.target.value)}>
+              <option value="">Prefer not to say</option>
+              <option>Female</option>
+              <option>Male</option>
+              <option>Non-binary</option>
+            </select>
+          </label>
+        </div>
+        <label>Show me
+          <select value={form.show_me} onChange={(e) => set('show_me', e.target.value)}>
+            <option value="everyone">Everyone</option>
+            <option value="women">Women</option>
+            <option value="men">Men</option>
+            <option value="nonbinary">Non-binary people</option>
+          </select>
+        </label>
+        <label>Suburb / city
+          <select value={form.city} onChange={(e) => onCity(e.target.value)}>
+            <option value="">Select…</option>
+            {CITIES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+            {form.city && !CITIES.some((c) => c.name === form.city) && <option value={form.city}>{form.city}</option>}
+          </select>
+        </label>
+        <button type="button" className="btn-ghost btn-small" onClick={useMyLocation}>📍 Use my current location</button>
+        <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="4" placeholder="Tell people a bit about yourself…" /></label>
+        <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
+        {error && <div className="error">{error}</div>}
+        {saved && <div className="success">Profile saved ✓</div>}
+        <button className="btn-primary btn-block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
+        <button className="btn-danger btn-block" onClick={onLogout}>Log out</button>
+      </div>
+    </div>
+  );
+}
+
+// ---------------- App root ----------------
+export default function App() {
+  const [me, setMe] = useState(null);
+  const [booting, setBooting] = useState(true);
+  const [tab, setTab] = useState('discover');
+  const [chatWith, setChatWith] = useState(null);
+  const [matches, setMatches] = useState([]);
+  const [socket, setSocket] = useState(null);
+  const [matchToast, setMatchToast] = useState(null);
+  const [sheetUser, setSheetUser] = useState(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
+  const socketRef = useRef(null);
+
+  const loadMatches = useCallback(async () => {
+    try { setMatches(await api.matches()); } catch { /* ignore */ }
+  }, []);
+
+  const refreshMe = useCallback(async () => {
+    const m = await api.me();
+    setMe(m);
+  }, []);
+
+  useEffect(() => {
+    const token = getToken();
+    if (!token) { setBooting(false); return; }
+    api.me()
+      .then((m) => { setMe(m); loadMatches(); })
+      .catch(() => setToken(null))
+      .finally(() => setBooting(false));
+  }, [loadMatches]);
+
+  useEffect(() => {
+    if (!me) return;
+    if (!socketRef.current) {
+      const tk = getToken();
+      const s = io({ auth: { token: tk }, query: { token: tk } });
+      socketRef.current = s;
+      setSocket(s);
+      s.on('message:new', () => loadMatches());
+      s.on('match:new', (user) => {
+        setMatchToast(user);
+        loadMatches();
+        refreshMe();
+        setTimeout(() => setMatchToast(null), 6000);
+      });
+    }
+  }, [me, loadMatches]);
+
+  const handleAuth = async (token) => {
+    setToken(token);
+    await refreshMe();
+    loadMatches();
+  };
+
+  const logout = () => {
+    setToken(null);
+    setMe(null);
+    setChatWith(null);
+    setMatches([]);
+    if (socketRef.current) {
+      socketRef.current.disconnect();
+      socketRef.current = null;
+      setSocket(null);
+    }
+  };
+
+  const sheetSwipe = async (type) => {
+    if (!sheetUser) return;
+    setSheetBusy(true);
+    try {
+      const res = await api.swipe(sheetUser.id, type);
+      setSheetUser(null);
+      refreshMe();
+      loadMatches();
+      if (res.matched && res.match) openChat(res.match.id);
+    } catch (e) {
+      alert(e.message);
+    }
+    setSheetBusy(false);
+  };
+
+  const openChat = (userId) => setChatWith(userId);
+  const closeChat = () => { setChatWith(null); loadMatches(); };
+
+  if (booting) return <div className="boot">Loading KRAVE…</div>;
+  if (!me) return <AuthScreen onAuth={handleAuth} />;
+
+  const unreadTotal = matches.reduce((n, m) => n + (m.unread || 0), 0);
+
+  return (
+    <div className="app-shell">
+      <div className="app-column">
+        {sheetUser && (
+          <ProfileSheet
+            user={sheetUser}
+            onClose={() => setSheetUser(null)}
+            onLike={() => sheetSwipe('like')}
+            onPass={() => sheetSwipe('pass')}
+            busy={sheetBusy}
+          />
+        )}
+        {matchToast && (
+          <button className="match-toast" onClick={() => { openChat(matchToast.id); setMatchToast(null); }}>
+            <Avatar user={matchToast} size={44} />
+            <span><strong>It's a match!</strong><br />You and {matchToast.name} liked each other</span>
+            <span className="match-toast-cta">Chat →</span>
+          </button>
+        )}
+        {chatWith ? (
+          <ChatScreen userId={chatWith} socket={socket} onBack={closeChat} />
+        ) : (
+          <>
+            <header className="app-header">
+              <div className="logo">KRAVE<span className="logo-dot">.</span></div>
+              {me.incoming_likes > 0 && (
+                <button className="likes-pill" onClick={() => setTab('likes')}>🔥 {me.incoming_likes} liked you</button>
+              )}
+            </header>
+            <main className="app-main">
+              {tab === 'discover' && <DiscoverScreen me={me} onOpenChat={openChat} />}
+              {tab === 'search' && <SearchScreen me={me} onOpenProfile={setSheetUser} />}
+              {tab === 'likes' && (
+                <LikesScreen
+                  onLikedBack={(res) => { if (res.matched) openChat(res.match.id); refreshMe(); loadMatches(); }}
+                  onGoDiscover={() => setTab('discover')}
+                />
+              )}
+              {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} />}
+              {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} />}
+            </main>
+            <nav className="tabbar">
+              <button className={tab === 'discover' ? 'active' : ''} onClick={() => setTab('discover')}>🧭<span>Discover</span></button>
+              <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>🔍<span>Search</span></button>
+              <button className={tab === 'likes' ? 'active' : ''} onClick={() => setTab('likes')}>🔥<span>Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
+              <button className={tab === 'matches' ? 'active' : ''} onClick={() => setTab('matches')}>💬<span>Matches{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
+              <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>👤<span>Profile</span></button>
+            </nav>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

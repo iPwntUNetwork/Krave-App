@@ -1,0 +1,88 @@
+const API = '/api';
+
+// localStorage can be unavailable (sandboxed iframe preview, private mode).
+// Fall back to an in-memory store so login still works.
+let memToken = null;
+
+export function getToken() {
+  try {
+    return localStorage.getItem('krave_token') || memToken;
+  } catch {
+    return memToken;
+  }
+}
+export function setToken(t) {
+  memToken = t || null;
+  try {
+    if (t) localStorage.setItem('krave_token', t);
+    else localStorage.removeItem('krave_token');
+  } catch {
+    /* storage blocked — in-memory fallback is in use */
+  }
+  // Also mirror the token into a cookie. Some preview proxies strip the
+  // Authorization header, but cookies pass through untouched.
+  try {
+    document.cookie = t
+      ? `krave_token=${encodeURIComponent(t)}; path=/; max-age=2592000; SameSite=Lax`
+      : 'krave_token=; path=/; max-age=0';
+  } catch {
+    /* cookies blocked too — in-memory fallback covers the session */
+  }
+}
+
+async function req(path, options = {}) {
+  const token = getToken();
+  // Pass the token via header AND query string so a proxy that drops one
+  // of them still lets the request authenticate.
+  const url = token
+    ? `${API}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
+    : API + path;
+
+  let res;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}`, 'X-Auth-Token': token } : {}),
+        ...(options.headers || {}),
+      },
+    });
+  } catch {
+    throw new Error("Can't reach the KRAVE server. Check your connection and try again.");
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Server error (${res.status})`);
+  return data;
+}
+
+export async function health() {
+  try {
+    const res = await fetch(API + '/health', { cache: 'no-store' });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export const api = {
+  register: (body) => req('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  login: (body) => req('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  me: () => req('/me'),
+  updateMe: (body) => req('/me', { method: 'PUT', body: JSON.stringify(body) }),
+  discover: (params) => req('/discover?' + new URLSearchParams(params)),
+  swipe: (userId, type) => req('/swipe', { method: 'POST', body: JSON.stringify({ userId, type }) }),
+  matches: () => req('/matches'),
+  conversation: (userId) => req(`/messages/${userId}`),
+  user: (id) => req(`/users/${id}`),
+  uploadPhoto: (dataUrl) => req('/me/photos', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
+  deletePhoto: (url) => req('/me/photos', { method: 'DELETE', body: JSON.stringify({ url }) }),
+  reorderPhotos: (order) => req('/me/photos', { method: 'PUT', body: JSON.stringify({ order }) }),
+  likes: () => req('/likes'),
+  search: (params) => req('/search?' + new URLSearchParams(params)),
+  interests: () => req('/interests'),
+  unlike: (userId) => req('/unlike', { method: 'POST', body: JSON.stringify({ userId }) }),
+  block: (userId) => req('/block', { method: 'POST', body: JSON.stringify({ userId }) }),
+  report: (userId, reason, details) =>
+    req('/report', { method: 'POST', body: JSON.stringify({ userId, reason, details }) }),
+};

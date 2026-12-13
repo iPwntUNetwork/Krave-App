@@ -1,0 +1,223 @@
+// KRAVE data layer — one async interface, two engines.
+//
+//   DATABASE_URL set   -> PostgreSQL (production: Railway / Neon / Fly)
+//   DATABASE_URL unset -> SQLite     (local dev / preview sandbox)
+//
+// The app always calls `await db.get(sql, params)` / `db.all` / `db.run`,
+// so switching engines is a one-env-var change.
+
+const path = require('path');
+const fs = require('fs');
+
+const usePostgres = !!process.env.DATABASE_URL;
+
+// ---------------------------------------------------------------------------
+// SQLite
+// ---------------------------------------------------------------------------
+function createSqlite() {
+  const Database = require('better-sqlite3');
+  const dataDir = process.env.DATA_DIR || __dirname;
+  fs.mkdirSync(dataDir, { recursive: true });
+  const file = path.join(dataDir, 'krave.db');
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+
+  db.exec(`
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  age INTEGER,
+  gender TEXT DEFAULT '',
+  bio TEXT DEFAULT '',
+  interests TEXT DEFAULT '[]',
+  lat REAL,
+  lng REAL,
+  city TEXT DEFAULT '',
+  avatar_url TEXT DEFAULT '',
+  show_me TEXT DEFAULT 'everyone',
+  last_active TEXT,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  position INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_photos_user ON photos(user_id, position);
+CREATE TABLE IF NOT EXISTS likes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  to_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK(type IN ('like','pass')),
+  created_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(from_user, to_user)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now')),
+  read INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS blocks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(blocker_id, blocked_id)
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reported_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  details TEXT DEFAULT '',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+`);
+
+  const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
+  if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
+
+  // SQLite has no RETURNING support in older syntax we rely on for `id`,
+  // and `INSERT OR REPLACE`/`OR IGNORE` are SQLite-only. Both engines accept
+  // these translations:
+  function translate(sql) {
+    return sql
+      .replace(/INSERT OR REPLACE INTO likes/gi, 'INSERT INTO likes')
+      .replace(/INSERT OR IGNORE INTO blocks/gi, 'INSERT INTO blocks');
+  }
+  // note: for SQLite the ON CONFLICT upserts are appended by callers when needed
+
+  return {
+    engine: 'sqlite',
+    file,
+    // async facade over the synchronous driver
+    async get(sql, params = []) { return db.prepare(translate(sql)).get(...params); },
+    async all(sql, params = []) { return db.prepare(translate(sql)).all(...params); },
+    async run(sql, params = []) {
+      const stmt = db.prepare(translate(sql));
+      const r = stmt.run(...params);
+      return { changes: r.changes, lastInsertRowid: r.lastInsertRowid };
+    },
+    async exec(sql) { db.exec(sql); },
+    async close() { db.close(); },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// PostgreSQL
+// ---------------------------------------------------------------------------
+function createPostgres() {
+  const { Pool } = require('pg');
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+    max: parseInt(process.env.DATABASE_POOL_MAX || '10', 10),
+  });
+
+  // The whole app is written in SQLite-flavoured SQL: `?` placeholders and
+  // datetime('now'). Translate to Postgres $1..$n / now() here so there is
+  // exactly one copy of each query in the codebase.
+  function translate(sql) {
+    let i = 0;
+    let out = sql.replace(/\?/g, () => `$${++i}`);
+    // SQLite UPSERT idioms -> Postgres
+    out = out.replace(/INSERT OR REPLACE INTO likes \(from_user, to_user, type\) VALUES \(\$\d+, \$\d+, \$\d+\)/i,
+      'INSERT INTO likes (from_user, to_user, type) VALUES ($1, $2, $3) ON CONFLICT (from_user, to_user) DO UPDATE SET type = EXCLUDED.type');
+    out = out.replace(/INSERT OR IGNORE INTO blocks \(blocker_id, blocked_id\) VALUES \(\$\d+, \$\d+\)/i,
+      'INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT (blocker_id, blocked_id) DO NOTHING');
+    out = out.replace(/datetime\('now'\)/gi, 'now()');
+    return out;
+  }
+
+  async function q(sql, params = []) {
+    return pool.query(translate(sql), params);
+  }
+
+  return {
+    engine: 'postgres',
+    async get(sql, params = []) { const r = await q(sql, params); return r.rows[0]; },
+    async all(sql, params = []) { const r = await q(sql, params); return r.rows; },
+    async run(sql, params = []) {
+      // append RETURNING id for inserts so lastInsertRowid keeps working
+      const isInsert = /^\s*INSERT/i.test(sql) && !/RETURNING/i.test(sql);
+      const r = await q(isInsert ? sql + ' RETURNING id' : sql, params);
+      return { changes: r.rowCount, lastInsertRowid: r.rows[0] ? r.rows[0].id : undefined };
+    },
+    async exec(sql) { await pool.query(sql); },
+    async close() { await pool.end(); },
+
+    async migrate() {
+      await pool.query(`
+CREATE TABLE IF NOT EXISTS users (
+  id SERIAL PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL,
+  name TEXT NOT NULL,
+  age INTEGER,
+  gender TEXT DEFAULT '',
+  bio TEXT DEFAULT '',
+  interests TEXT DEFAULT '[]',
+  lat DOUBLE PRECISION,
+  lng DOUBLE PRECISION,
+  city TEXT DEFAULT '',
+  avatar_url TEXT DEFAULT '',
+  show_me TEXT DEFAULT 'everyone',
+  last_active TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS photos (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  url TEXT NOT NULL,
+  position INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_photos_user ON photos(user_id, position);
+CREATE TABLE IF NOT EXISTS likes (
+  id SERIAL PRIMARY KEY,
+  from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  to_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK(type IN ('like','pass')),
+  created_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE(from_user, to_user)
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id SERIAL PRIMARY KEY,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  read INTEGER DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS blocks (
+  id SERIAL PRIMARY KEY,
+  blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE(blocker_id, blocked_id)
+);
+CREATE TABLE IF NOT EXISTS reports (
+  id SERIAL PRIMARY KEY,
+  reporter_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reported_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reason TEXT NOT NULL,
+  details TEXT DEFAULT '',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+`);
+    },
+  };
+}
+
+const db = usePostgres ? createPostgres() : createSqlite();
+
+module.exports = db;
