@@ -18,7 +18,7 @@
 | **Matching** | Mutual like = match, live "It's a match!" toast via Socket.io |
 | **Chat** | Realtime, typing indicators, unread badges, presence ("Active now") |
 | **Safety (basic)** | Block severs likes both ways, report with reasons |
-| **Deploy** | Multi-stage Dockerfile, `docker-compose.yml` (Postgres bundled), `fly.toml` (Sydney), `railway.json`, health endpoint, static caching |
+| **Deploy** | Multi-stage Docker image with bundled PostgreSQL; Docker Compose + Caddy on a Linux VPS; health endpoint and static caching |
 | **Branding** | `banner.png` + `icon.png` exist, PWA manifest (partial), mobile-first 480px shell |
 
 Demo login (dev only): `demo@krave.app / demo1234`
@@ -38,10 +38,10 @@ Demo login (dev only): `demo@krave.app / demo1234`
 - [x] Same-origin CORS default, removed URL-token auth, secure profile coordinates (precise coordinates returned only to owner)
 - [x] Production Docker image bundles PostgreSQL; production fails fast unless the entrypoint supplies PostgreSQL `DATABASE_URL`; SQLite is local-development fallback only
 - [x] Added a seeded PostgreSQL demo runner (`cd server && npm run demo`) and started the live preview
-- [x] PWA icons, service worker, launch metadata; Railway/Fly port/deploy settings; backup script; env template and ignore rules
+- [x] PWA icons, service worker, launch metadata; VPS Docker Compose + Caddy setup; backup script; env template and ignore rules
 - [x] Client production build succeeds; server source syntax checks pass
 
-**Not yet live / must be done by the operator:** deploy the bundled-Postgres image, attach a persistent `/data` volume, set real `JWT_SECRET` and `POSTGRES_PASSWORD`, configure Resend and a verified sender, set `ADMIN_EMAILS`, register a custom domain if desired, and run production smoke checks. PostgreSQL runtime smoke checks now pass in the live preview; Docker image build itself cannot be run in this sandbox (Docker CLI is not installed).
+**Not yet live / must be done by the operator:** provision a Linux VPS with a public IP, point `krave.aetherkey.pro` DNS to it, allow ports 80/443, deploy the Docker Compose stack, retain persistent `/data`, set real secrets, configure Resend/sender and `ADMIN_EMAILS`, and run production smoke checks. The planned `krave.app` purchase is on the 16th; update DNS, Caddyfile, and `APP_URL` after purchase. PostgreSQL runtime smoke checks pass in the live preview; Docker image build itself cannot be run in this sandbox (Docker CLI is not installed).
 
 ---
 
@@ -98,20 +98,20 @@ Demo login (dev only): `demo@krave.app / demo1234`
 - Clicking your Skout ad lands on login/signup with no explanation of what KRAVE is or why to switch.
 - **Fix:** Public `/` landing (when logged out): hero, "Skout is shutting down — meet people nearby on KRAVE", install button, screenshots. Logged-in users go straight to Discover. ~3–4 hrs. **This is your ad destination.**
 
-### 11. No custom domain / share link polish
-- Railway gives you `something.up.railway.app` — fine for testing, weak for ads.
-- No OG tags / `apple-touch-icon` — link unfurls bare on Facebook/Skout.
-- **Fix:** Buy domain (e.g. `getkrave.com.au` / `krave.app`), point DNS to Railway/Fly, add OG meta + apple icon. ~1 hr + $15/yr.
+### 11. Domain and share link polish
+- Temporary domain: `krave.aetherkey.pro`; `krave.app` planned for purchase on the 16th.
+- Point the temporary domain to the VPS and keep Caddy configured for it. After purchase, point `krave.app` to the same VPS and update the Caddyfile and `APP_URL`.
+- OG metadata and PWA icons are now present.
 
 ### 12. PWA is half-built — can't install properly on Android/iOS
 - Manifest only lists 1024px icon (Android needs 192 + 512), no service worker (no offline, no install prompt), no `apple-touch-icon`.
 - Skout users on mobile need "Add to Home Screen" to feel like an app.
 - **Fix:** Add 192/512 icons, simple service worker (cache shell), iOS meta tags. ~2 hrs.
 
-### 13. Deploy config bugs
-- **Railway:** `railway.json` overrides `startCommand: "node index.js"` — Dockerfile already has correct `CMD`. If Railway runs from wrong cwd this breaks. Safer to remove the override.
-- **Fly.io:** `Dockerfile EXPOSE 3000` vs `fly.toml PORT=8080` mismatch (works via env, but confusing). Worse: `auto_stop_machines = "suspend"` will kill Socket.io chat connections. Set `min_machines_running = 1` and disable suspend for chat.
-- **Fix:** Pick ONE host (Railway recommended — see below), test deploy, verify `/api/health`. ~1 hr.
+### 13. Self-hosted deployment
+- Docker Compose runs the KRAVE+Postgres app image and Caddy HTTPS proxy on a Linux VPS. The app port is internal to the Compose network.
+- Mount persistent storage at `/data`; open ports 80/443 and ensure DNS points to the VPS before Caddy issues certificates.
+- Deploy and verify `/api/health`; keep an off-server database backup.
 
 ### 14. Security hardening
 - `app.use(cors())` — wide open to any origin. Lock to your domain in prod.
@@ -119,9 +119,9 @@ Demo login (dev only): `demo@krave.app / demo1234`
 - No `helmet` / CSP / security headers. Cookie token not `httpOnly`/`Secure`.
 - **Fix:** Restrict CORS, drop query-token, add `helmet`, set secure cookies. ~2 hrs.
 
-### 15. No backups
-- The bundled PostgreSQL cluster and uploads are stored on the persistent `/data` volume; that volume is not itself a backup.
-- **Fix:** `scripts/backup.sh` now dumps the bundled database via Compose. Schedule it nightly and retain an off-host copy; test restore before public launch.
+### 15. Backups
+- The bundled PostgreSQL cluster and uploads are stored on persistent `/data`; the volume is not itself a backup.
+- **Fix:** `scripts/backup.sh` dumps PostgreSQL via Compose. Schedule nightly, retain off-host copies, and test restore before public launch.
 
 ---
 
@@ -142,34 +142,30 @@ Demo login (dev only): `demo@krave.app / demo1234`
 
 ---
 
-## 🚀 Fastest path to a public URL (Railway — ~5 min)
+## 🚀 Public URL deployment (self-hosted VPS)
 
-1. Push this repo to GitHub (already at `github.com/iPwntUNetwork/Krave-App` ✅)
-2. [railway.app](https://railway.app) → New Project → Deploy from GitHub → pick `Krave-App`
-3. App service → Variables: set `JWT_SECRET` and `POSTGRES_PASSWORD` from `openssl rand -hex 32`; leave `DATABASE_URL` blank to use the bundled server; keep `SEED_ON_EMPTY=false`.
-4. Add a persistent Volume at `/data` (Settings → Volumes). It stores both PostgreSQL and uploads.
-5. Settings → Networking → Generate Domain → that's your live URL.
-6. Verify: `curl https://YOUR-APP.up.railway.app/api/health` → `{"ok":true,...}`
-
-**Cost:** ~$5/mo on Railway. Fly.io (Sydney) is the alternative if you want lowest latency for Melbourne users.
-
----
+1. Provision a Linux VPS with public IPv4 (2 GB RAM recommended); install Docker Engine + Compose.
+2. Point `krave.aetherkey.pro` A record to the VPS and allow inbound TCP 80/443.
+3. Clone this repository, set `JWT_SECRET`, `POSTGRES_PASSWORD`, `APP_URL=https://krave.aetherkey.pro`, and keep `SEED_ON_EMPTY=false` in `.env`.
+4. Run `docker compose up -d --build`; Caddy requests/renews HTTPS certificates automatically.
+5. Mount/preserve `/data`, verify `https://krave.aetherkey.pro/api/health`, then perform account/match/chat/deletion checks.
+6. On the 16th after purchasing `krave.app`, point its DNS to the VPS and add the domain in `Caddyfile`; update `APP_URL` and redeploy.
 
 ## 📅 5-day sprint to Skout shutdown (13 → 18 Dec)
 
 | Day | Do this |
 |---|---|
-| **13 Dec (today)** | Deploy to Railway, get live URL, test signup/swipe/chat end-to-end |
+| **13 Dec (today)** | Prepare self-hosted VPS + DNS for `krave.aetherkey.pro`, deploy and test signup/swipe/chat |
 | **14 Dec** | Fix P0 #1, #3, #6, #7, #9 (age gate, match-required messaging, hide demo, show_me bug, env/gitignore) — ~3 hrs |
 | **15 Dec** | Fix P0 #2, #8 + P1 #10 (Terms/Privacy/18+ checkbox, account deletion, landing page) — ~5 hrs |
 | **16 Dec** | Fix P0 #4, #5 (minimal admin report view, password reset via Resend) + P1 #12, #14 (PWA icons/SW, CORS/helmet) — ~6 hrs |
-| **17 Dec** | Buy domain, point DNS, test on real phones, delete seed users, set `SEED_ON_EMPTY=false`, final `/api/health` check |
+| **17 Dec** | Point purchased `krave.app` DNS, test on real phones, verify persistent storage/backups and `/api/health` |
 | **18 Dec** | Skout goes offline — you're already live. Post your KRAVE profile + ad on Skout *before* the 18th (see below) |
 
 > ⚠️ **Advertise BEFORE the 18th, not after.** Skout users need to see your link while Skout is still up. Create a KRAVE profile on Skout now, put the URL in your bio, post in groups/chats: *"Skout is shutting down 18 Dec — I've moved to KRAVE [link], same nearby people, install to home screen."* Check Skout's ToS on competitor ads — profile bio + group posts are safer than paid ads.
 
 ---
 
-## 🛠️ What I can fix for you right now
+## 🧰 Remaining operator-side launch tasks
 
-I can implement the P0 fixes directly in this repo (age gate, match-required messaging, demo hide, show_me bug, .env.example/.gitignore, Terms/Privacy pages, account deletion, landing page, PWA icons). Say the word and I'll start with the quick wins (#6, #7, #9, #1, #3) so you can deploy today.
+Provision the VPS, configure DNS and secrets, mount persistent storage, set up Resend, verify backups/restores, and run a real-phone end-to-end smoke test. The repository contains the Docker Compose + Caddy deployment configuration; the app can be deployed once the VPS public IP is available.

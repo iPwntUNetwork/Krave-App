@@ -1,8 +1,8 @@
-# Single-container demo/production deployment: the Docker image includes PostgreSQL.
-#   cp .env.example .env       # set JWT_SECRET + POSTGRES_PASSWORD
+# Self-host KRAVE on a Linux VPS. PostgreSQL is bundled in the app image;
+# Caddy provides public HTTPS for krave.aetherkey.pro.
+#   cp .env.example .env       # set strong JWT_SECRET + POSTGRES_PASSWORD
 #   docker compose up -d --build
-# App: http://localhost:3000
-# Mount /data to persist both PostgreSQL data and uploaded photos.
+# Mount/persist /data for the PostgreSQL cluster and profile uploads.
 services:
   app:
     build: .
@@ -10,7 +10,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       DATABASE_URL: ${DATABASE_URL:-}
       DATABASE_SSL: "false"
       SEED_ON_EMPTY: ${SEED_ON_EMPTY:-false}
@@ -18,11 +18,11 @@ services:
       PGDATA: /data/postgres
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
-      APP_URL: ${APP_URL:-http://localhost:3000}
+      APP_URL: ${APP_URL:-https://krave.aetherkey.pro}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-KRAVE <noreply@localhost>}
-    ports:
-      - "3000:3000"
+    expose:
+      - "3000"
     volumes:
       - krave_data:/data
     healthcheck:
@@ -32,5 +32,22 @@ services:
       retries: 5
       start_period: 60s
 
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
 volumes:
   krave_data:
+  caddy_data:
+  caddy_config:
