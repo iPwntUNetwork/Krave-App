@@ -36,6 +36,7 @@ Demo login (dev only): `demo@krave.app / demo1234`
 - [x] Password reset token flow (one-hour expiry, hashed token, single use); production email still requires Resend setup
 - [x] Admin reports list, resolve, ban/unban endpoints and Profile moderation view (`ADMIN_EMAILS`)
 - [x] Same-origin CORS default, removed URL-token auth, secure profile coordinates (precise coordinates returned only to owner)
+- [x] Production now fails fast unless `DATABASE_URL` points to PostgreSQL; SQLite is local-development fallback only
 - [x] PWA icons, service worker, launch metadata; Railway/Fly port/deploy settings; backup script; env template and ignore rules
 - [x] Client production build succeeds; server source syntax checks pass
 

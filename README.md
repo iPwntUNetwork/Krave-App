@@ -123,7 +123,7 @@ DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false npm st
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
 
-**One env var switches databases.** No `DATABASE_URL` → SQLite file. With it → Postgres. Same SQL, same API, same tests.
+**Production requires PostgreSQL.** Set `DATABASE_URL` to the managed Postgres connection string; the server now refuses to start in `NODE_ENV=production` if it is missing, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
 ---
 

@@ -9,7 +9,13 @@
 const path = require('path');
 const fs = require('fs');
 
-const usePostgres = !!process.env.DATABASE_URL;
+const usePostgres = Boolean(process.env.DATABASE_URL);
+
+// Never silently launch a public deployment against an ephemeral/local SQLite
+// file. Production must be explicitly connected to PostgreSQL via DATABASE_URL.
+if (process.env.NODE_ENV === 'production' && !usePostgres) {
+  throw new Error('DATABASE_URL is required in production. Attach a PostgreSQL database before starting KRAVE.');
+}
 
 // ---------------------------------------------------------------------------
 // SQLite
