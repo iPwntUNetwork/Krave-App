@@ -2,6 +2,7 @@ const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
 const cors = require('cors');
+const helmet = require('helmet');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const path = require('path');
@@ -15,6 +16,17 @@ const io = new Server(server, { cors: { origin: corsOrigins.length ? corsOrigins
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = process.env.PORT || 3000;
+
+// Password recovery is a launch-critical production feature. Fail fast rather
+// than silently accepting requests when no delivery provider/sender is set.
+if (IS_PROD) {
+  const emailFrom = process.env.EMAIL_FROM || '';
+  const senderAddress = (emailFrom.match(/<([^<>]+)>/) || [null, emailFrom])[1];
+  if (!process.env.RESEND_API_KEY || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(senderAddress) || /@(localhost|yourdomain\.com)\b/i.test(senderAddress)) {
+    console.error('FATAL: production password reset requires RESEND_API_KEY and a verified EMAIL_FROM sender.');
+    process.exit(1);
+  }
+}
 
 // JWT secret: required in production, random per-boot fallback in dev
 let JWT_SECRET = process.env.JWT_SECRET;
@@ -39,6 +51,35 @@ const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, 'public', 'up
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 app.set('trust proxy', 1);
+// Helmet sets standard browser security headers. Keep CSP compatible with
+// React's inline style attributes and Socket.IO's same-origin websocket.
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      baseUri: ["'self'"],
+      fontSrc: ["'self'", 'https:', 'data:'],
+      formAction: ["'self'"],
+      frameAncestors: ["'self'"],
+      imgSrc: ["'self'", 'data:', 'https:'],
+      objectSrc: ["'none'"],
+      scriptSrc: ["'self'"],
+      scriptSrcAttr: ["'none'"],
+      styleSrc: ["'self'", "'unsafe-inline'"],
+      styleSrcAttr: ["'unsafe-inline'"],
+      connectSrc: ["'self'", 'ws:', 'wss:'],
+      upgradeInsecureRequests: IS_PROD ? [] : null,
+    },
+  },
+  crossOriginEmbedderPolicy: false,
+  frameguard: { action: 'sameorigin' },
+  hsts: IS_PROD ? { maxAge: 31_536_000, includeSubDomains: true } : false,
+  referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+}));
+app.use((req, res, next) => {
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
 // CORS: same-origin by default; explicitly allow configured origins only.
 // The client is served from this origin, so cross-origin access is disabled by
 // default. Explicitly allow only configured origins when a separate client is used.
@@ -46,14 +87,6 @@ app.use(cors(corsOrigins.length ? { origin: corsOrigins } : { origin: false }));
 if (IS_PROD && (!process.env.CORS_ORIGIN || process.env.CORS_ORIGIN.trim() === '*')) {
   console.warn('[security] CORS_ORIGIN is unset or wildcard; cross-origin requests are disabled by default.');
 }
-app.use((req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
-  if (IS_PROD) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  next();
-});
 app.use(express.json({ limit: '8mb' }));
 
 // request log (quiet in production except errors)
@@ -117,8 +150,9 @@ async function auth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Not logged in' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
-    const me = await db.get('SELECT id, is_banned FROM users WHERE id = ?', [req.user.id]).catch(() => null);
+    const me = await db.get('SELECT id, age, is_banned FROM users WHERE id = ?', [req.user.id]).catch(() => null);
     if (!me) return res.status(401).json({ error: 'Account not found' });
+    if (!Number.isInteger(Number(me.age)) || Number(me.age) < 18) return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
     if (me.is_banned) return res.status(403).json({ error: 'This account has been suspended. Contact support if you think this is a mistake.' });
     db.run("UPDATE users SET last_active = datetime('now') WHERE id = ?", [req.user.id]).catch(() => {});
     next();
@@ -214,7 +248,11 @@ async function sendResetEmail(toEmail, resetUrl) {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM || 'KRAVE <noreply@localhost>';
   if (!key) {
-    console.log(`[password-reset] (no RESEND_API_KEY — link logged) to=${toEmail} url=${resetUrl}`);
+    if (IS_PROD) {
+      console.error('[password-reset] RESEND_API_KEY is missing; reset email was not sent');
+    } else {
+      console.log(`[password-reset] dev-only reset link to=${toEmail}: ${resetUrl}`);
+    }
     return;
   }
   try {
@@ -235,19 +273,20 @@ async function sendResetEmail(toEmail, resetUrl) {
 
 // ---------- auth routes ----------
 app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
-  const { email, password, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me } = req.body || {};
+  const { email, password, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, termsAccepted } = req.body || {};
   if (!email || !password || !name) return res.status(400).json({ error: 'Email, password and name are required' });
-  if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+  if (termsAccepted !== true) return res.status(400).json({ error: 'You must confirm you are 18+ and accept the Terms and Privacy Policy' });
+  if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'That email address looks invalid' });
-  const ageNum = age != null && age !== '' ? parseInt(age, 10) : NaN;
-  if (!Number.isFinite(ageNum) || ageNum < 18 || ageNum > 99) return res.status(400).json({ error: 'You must be 18 or older to use KRAVE' });
+  const ageNum = age != null && age !== '' ? Number(age) : NaN;
+  if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) return res.status(400).json({ error: 'You must be 18 or older to use KRAVE' });
 
   const existing = await db.get('SELECT id FROM users WHERE email = ?', [email.toLowerCase()]);
   if (existing) return res.status(409).json({ error: 'An account with that email already exists' });
 
   const info = await db.run(
-    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, legal_accepted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
     [
       email.toLowerCase(),
       bcrypt.hashSync(password, 10),
@@ -273,6 +312,9 @@ app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
   const user = await db.get('SELECT * FROM users WHERE email = ?', [email.toLowerCase()]);
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password' });
+  }
+  if (!Number.isInteger(Number(user.age)) || Number(user.age) < 18) {
+    return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
   }
   res.json({ token: signToken(user), user: await publicUser(user) });
 }));
@@ -301,7 +343,7 @@ app.post('/api/auth/forgot', authLimiter, ah(async (req, res) => {
 app.post('/api/auth/reset', authLimiter, ah(async (req, res) => {
   const { token, password } = req.body || {};
   if (!token || !password) return res.status(400).json({ error: 'Token and new password are required' });
-  if (password.length < 6) return res.status(400).json({ error: 'Password must be at least 6 characters' });
+  if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
   const crypto = require('crypto');
   const hash = crypto.createHash('sha256').update(String(token)).digest('hex');
   const row = await db.get('SELECT * FROM password_resets WHERE token_hash = ? AND used = 0', [hash]);
@@ -391,15 +433,15 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   if (!me) return res.status(404).json({ error: 'User not found' });
 
   if (age != null && age !== '') {
-    const a = parseInt(age, 10);
-    if (!Number.isFinite(a) || a < 18 || a > 99) return res.status(400).json({ error: 'Age must be between 18 and 99' });
+    const a = Number(age);
+    if (!Number.isInteger(a) || a < 18 || a > 99) return res.status(400).json({ error: 'Age must be an integer between 18 and 99' });
   }
   await db.run(
-    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?
      WHERE id = ?`,
     [
       name ?? me.name,
-      age != null && age !== '' ? parseInt(age) : me.age,
+      age != null && age !== '' ? Number(age) : me.age,
       gender ?? me.gender,
       bio ?? me.bio,
       JSON.stringify(Array.isArray(interests) ? interests : JSON.parse(me.interests || '[]')),
@@ -407,12 +449,10 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
       lng != null ? parseFloat(lng) : me.lng,
       city ?? me.city,
       avatar_url ?? me.avatar_url,
+      show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : (me.show_me || 'everyone'),
       me.id,
     ]
   );
-  if (show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me)) {
-    await db.run('UPDATE users SET show_me = ? WHERE id = ?', [show_me, me.id]);
-  }
   const updated = await db.get('SELECT * FROM users WHERE id = ?', [me.id]);
   res.json(await publicUser(updated));
 }));
@@ -786,8 +826,10 @@ io.use(async (socket, next) => {
   if (!token) return next(new Error('No token'));
   try {
     socket.user = jwt.verify(token, JWT_SECRET);
-    const account = await db.get('SELECT id, is_banned FROM users WHERE id = ?', [socket.user.id]);
-    if (!account || account.is_banned) return next(new Error('Account unavailable'));
+    const account = await db.get('SELECT id, age, is_banned FROM users WHERE id = ?', [socket.user.id]);
+    if (!account || account.is_banned || !Number.isInteger(Number(account.age)) || Number(account.age) < 18) {
+      return next(new Error('Account unavailable'));
+    }
     next();
   } catch {
     next(new Error('Invalid token'));

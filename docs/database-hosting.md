@@ -10,7 +10,7 @@
 
 The bundled image is designed for a single app instance. To scale horizontally or reduce database operations you own, use managed PostgreSQL by setting an external `DATABASE_URL` and configure the provider's backups. Do not run multiple app instances against separate bundled clusters.
 
-## Docker / Railway / Fly deployment
+## Self-hosted Docker deployment
 
 Set:
 
@@ -18,7 +18,7 @@ Set:
 - `POSTGRES_PASSWORD` — random password for the bundled database, e.g. `openssl rand -hex 32`.
 - `SEED_ON_EMPTY=false` for a public deployment.
 
-Attach a persistent volume at `/data` before accepting users. The app intentionally fails to start in production if no PostgreSQL connection is configured. When using the bundled database, the entrypoint provides that connection internally. When using an external database, provide `DATABASE_URL` yourself.
+The Compose file creates and mounts a persistent named volume at `/data`. Verify it is retained across updates before accepting users. The app intentionally fails to start in production if no PostgreSQL connection is configured. When using the bundled database, the entrypoint provides that connection internally. When using an external database, provide `DATABASE_URL` yourself.
 
 Compose quick start:
 
@@ -26,16 +26,14 @@ Compose quick start:
 cp .env.example .env
 # Set JWT_SECRET and POSTGRES_PASSWORD
 docker compose up -d --build
-curl http://localhost:3000/api/health
+curl https://krave.aetherkey.pro/api/health
 ```
 
 Expected health response includes `"engine":"postgres"`.
 
 ## Backups and recovery
 
-Volume persistence protects data across container redeploys but is not a backup. For the Compose deployment, schedule `scripts/backup.sh` and keep the resulting SQL dump off-host. Restore into a stopped/fresh PostgreSQL cluster with `gunzip -c backup.sql.gz | docker compose exec -T app psql -U krave krave` (adapt the target DB appropriately; rehearse recovery before launch).
-
-For Railway/Fly, use platform-supported volume snapshots and/or run `pg_dump` inside the app container and transfer the dump off-platform. Do not rely only on the same volume that stores the live database.
+Volume persistence protects data across container redeploys but is not a backup. On the VPS, schedule `scripts/backup.sh` and copy the resulting SQL dump off-server (for example, to separate backup storage). Rehearse restoring a dump into a fresh PostgreSQL cluster before launch; do not rely only on the volume that stores the live database.
 
 ## Important migration note
 

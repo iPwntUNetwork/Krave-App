@@ -6,78 +6,43 @@ Location-based social app — profiles, photo galleries, nearby discovery, match
 
 ---
 
-## 🚀 Deploy it live (Railway — ~5 minutes, bundled Postgres)
+## 🚀 Public deployment — self-hosted VPS + your domain
 
-This is the fastest path to a public URL. The Docker image runs KRAVE and its bundled PostgreSQL server together; Railway needs one persistent volume mounted at `/data`.
+KRAVE is configured for a Linux VPS. The production image contains the app and its PostgreSQL server; **Caddy** runs as a small companion container to issue and renew HTTPS certificates.
 
-### 1. Connect the GitHub repository
+### Current temporary domain: `krave.aetherkey.pro`
 
-The project is already hosted on GitHub. In Railway, connect the `iPwntUNetwork/Krave-App` repository and deploy the active launch branch (or merge it into your production branch first).
+1. Use a Linux VPS with a public IPv4 address (2 GB RAM recommended). Install Docker Engine and the Docker Compose plugin.
+2. In your DNS control panel, point an **A record** for `krave.aetherkey.pro` to the VPS IPv4. Add an AAAA record only if the VPS has working public IPv6.
+3. Allow inbound TCP ports **80 and 443** in the VPS firewall/security group.
+4. Clone the repository/production branch on the VPS, then configure and start the stack:
 
-### 2. Create the Railway project
+   ```bash
+   git clone https://github.com/iPwntUNetwork/Krave-App.git krave
+   cd krave
+   cp .env.example .env
+   nano .env  # set separate strong JWT_SECRET/POSTGRES_PASSWORD values, Resend key + verified sender, and ADMIN_EMAILS
+   docker compose up -d --build
+   docker compose logs -f app caddy
+   ```
 
-1. Go to **[railway.app](https://railway.app)** → **New Project** → **Deploy from GitHub repo** → pick `Krave-App`.
-2. Open the app service **Variables** and set:
+   Keep `DATABASE_URL` blank to use the PostgreSQL server bundled in the app image; leave `SEED_ON_EMPTY=false` for production. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network.
+5. Confirm `APP_URL=https://krave.aetherkey.pro` in `.env`, then verify `https://krave.aetherkey.pro/api/health` returns `"engine":"postgres"`.
 
-| Variable | Value |
-|---|---|
-| `JWT_SECRET` | output of `openssl rand -hex 32` |
-| `POSTGRES_PASSWORD` | output of `openssl rand -hex 32` |
-| `SEED_ON_EMPTY` | `false` for public launch |
-| `ADMIN_EMAILS` | your admin email |
-| `APP_URL` | the generated Railway URL |
+The Compose named volume `krave_data` holds both the database cluster and uploaded photos. Back it up separately and keep an off-server SQL dump; a Docker volume alone is not a backup.
 
-Leave `DATABASE_URL` unset to use the PostgreSQL server bundled in the image. Add a persistent Railway volume mounted at `/data` (**Settings → Volumes**) before launching; it stores both the database cluster and uploaded photos. Then choose **Settings → Networking → Generate Domain**.
+### Domain change on the 16th
 
-The entrypoint initializes the PostgreSQL cluster on first boot, runs schema migrations, then starts the app. First boot can take a few minutes. Do not remove the volume or the local database will be lost.
+After purchasing `krave.app`, point its DNS A (and valid AAAA, if available) record to the same VPS. Update `Caddyfile` to serve `krave.app` (or list both domains to keep the temporary address working), set `APP_URL=https://krave.app` in `.env`, and apply with `docker compose up -d`. Caddy will request HTTPS automatically after DNS has propagated and ports 80/443 are reachable.
 
-### 3. Verify
-
-```bash
-curl https://YOUR-APP.up.railway.app/api/health
-# {"ok":true,"app":"KRAVE","engine":"postgres",...}
-```
-
-Open the URL and register a real 18+ account. Do not enable demo seeding on the public database.
-
----
-
-## 🐳 Deploy with bundled PostgreSQL (one Docker image/container)
-
-If you'd rather run everything on one VPS (Hetzner/DigitalOcean ~$6/mo):
+### Operations
 
 ```bash
-# on the server
-git clone <your repo> krave && cd krave
-cp .env.example .env
-nano .env                       # set JWT_SECRET + POSTGRES_PASSWORD (openssl rand -hex 32/16)
-docker compose up -d --build
+docker compose ps
+docker compose logs --tail=100 app caddy
+curl -fsS https://krave.aetherkey.pro/api/health
+BACKUP_DIR=/backups ./scripts/backup.sh
 ```
-
-The **same Docker image and container** runs the app plus PostgreSQL. PostgreSQL listens only on loopback; only the web app port is published. The `/data` volume persists the database cluster and photos. Schema migrations run automatically at startup; demo seeding is disabled in production.
-
-Put nginx/Caddy in front for HTTPS (Caddy is two lines: `caddy reverse-proxy --from yourdomain.com --to localhost:3000`).
-
-**Backups** (run nightly via cron):
-
-```bash
-docker compose exec -T app pg_dump -U krave krave | gzip > /backups/krave-$(date +%F).sql.gz
-```
-
----
-
-## ✈️ Deploy to Fly.io (Sydney region — lowest latency for Melbourne)
-
-```bash
-fly launch --no-deploy                 # creates the app from fly.toml
-fly volumes create krave_data --region syd --size 1
-fly secrets set JWT_SECRET=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 32)
-fly deploy
-```
-
-`fly.toml` is preconfigured for Sydney, a persistent `/data` volume, and health checks. PostgreSQL runs inside the app image; do not attach a separate Fly Postgres cluster unless you also set `DATABASE_URL` to that external service.
-
----
 
 ## 💻 Run locally
 
@@ -101,7 +66,7 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `DATABASE_URL` | *(unset in bundled Docker mode)* | Optional external Postgres URL. The Docker entrypoint supplies an internal URL when using its bundled server. |
 | `DATABASE_SSL` | `true` | Set `false` for local/Docker Postgres. |
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
-| `PORT` | `3000` | Injected by Railway/Fly automatically. |
+| `PORT` | `3000` | Internal app port, proxied by Caddy in the VPS Compose setup. |
 | `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
 | `UPLOADS_DIR` | `server/public/uploads` | Where profile photos are written. Use a volume path in production. |
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
@@ -131,7 +96,7 @@ Browser suite (Playwright): auth flow, discovery, swiping, chat, photo gallery, 
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels with progress dots
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
 - **Search** — Skout-style browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
-- **Matching** — mutual likes create matches with a live "It's a match!" toast via Socket.io
+- **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
 - **Likes you** — dedicated screen with one-tap like-back
 - **Chat** — real-time messaging, typing indicators, unread badges
 - **Presence** — "Active now" indicators tracked live over sockets
@@ -190,30 +155,10 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 
 ---
 
-## 🚨 Launch runbook (Dec 2026 — Skout shutdown 18 Dec)
+## 🚨 Public launch runbook
 
-**Before you advertise, set these Railway variables:**
+For the current temporary domain, use `https://krave.aetherkey.pro`. Set `JWT_SECRET` and `POSTGRES_PASSWORD` to separate `openssl rand -hex 32` values, keep `SEED_ON_EMPTY=false`, set `APP_URL=https://krave.aetherkey.pro`, and mount persistent `/data` on the VPS. Caddy obtains HTTPS automatically once DNS points to the server and ports 80/443 are reachable.
 
-| Variable | Value |
-|---|---|
-| `JWT_SECRET` | `openssl rand -hex 32` output |
-| `POSTGRES_PASSWORD` | `openssl rand -hex 32` output (bundled PostgreSQL) |
-| `DATABASE_URL` | leave unset to use the bundled PostgreSQL server |
-| `SEED_ON_EMPTY` | `false` (only `true` for a throwaway test) |
-| `ADMIN_EMAILS` | your email (e.g. `you@example.com`) — gives you the Reports admin view in Profile |
-| `APP_URL` | your live URL (e.g. `https://krave.up.railway.app`) — used in password-reset emails |
-| `RESEND_API_KEY` | *(optional)* Resend API key for password-reset emails. Without it, reset links are logged to server console only. |
-| `EMAIL_FROM` | e.g. `KRAVE <noreply@yourdomain.com>` |
-| `CORS_ORIGIN` | optional allowed origin(s) if hosting frontend separately; same-origin needs no CORS |
+After buying `krave.app` on the 16th, update DNS, Caddyfile, and `APP_URL` to the new domain; retain the temporary domain as a Caddy alias if desired.
 
-**Launch checklist:**
-1. Deploy to Railway (steps above), add a Volume at `/data` for photos.
-2. Verify `curl https://YOUR-APP/api/health` → `{"ok":true}`.
-3. Register a test account (18+), swipe, match, chat — confirm strangers **cannot** message you without a match.
-4. Test Forgot password → reset link (check server logs if no Resend key).
-5. Log in as your `ADMIN_EMAILS` account → Profile → Reports (empty = working).
-6. Test on a real phone: install via Share → Add to Home Screen.
-7. **Delete seed/demo users** if you ever seeded prod (or just use a fresh Postgres).
-8. Advertise on Skout **before** the 18th: KRAVE profile bio + group posts with your live URL.
-
-**Backups:** the bundled Postgres is stored on the `/data` volume. Schedule `BACKUP_DIR=/backups ./scripts/backup.sh` nightly (the script runs `pg_dump` through Compose). Keep an off-host copy; volume persistence is not a backup.
+Before advertising: test signup (18+), profile viewing, matching/celebration, chat, password reset email, account deletion, report moderation, and install on a real phone. Configure Resend (`RESEND_API_KEY` and verified `EMAIL_FROM`) for email delivery. Keep nightly SQL backups off the VPS; `/data` volume persistence is not a backup.
