@@ -131,7 +131,7 @@ const LEGAL = {
       'We use your data to run KRAVE: discovery, matching, chat, safety (block/report), and password reset emails.',
       'We do not sell your personal information.',
       'You can delete your account and data at any time from Profile → Delete account. Deletion removes your profile, photos, likes and messages.',
-      'Contact us via the app if you have a privacy question.',
+      'For privacy questions or data requests, contact the KRAVE operator using the support details published on the live service.',
     ],
   },
   safety: {
@@ -215,7 +215,7 @@ function ResetPassword({ token, onDone, onShowLegal }) {
           </>
         ) : (
           <form onSubmit={submit} className="form">
-            <label>New password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="At least 6 characters" /></label>
+            <label>New password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="At least 8 characters" /></label>
             {error && <div className="error">{error}</div>}
             <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Saving…' : 'Update password'}</button>
           </form>
@@ -250,8 +250,8 @@ function AuthScreen({ onAuth }) {
       let res;
       if (mode === 'register') {
         if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
-        const ageNum = form.age ? parseInt(form.age, 10) : NaN;
-        if (!Number.isFinite(ageNum) || ageNum < 18) throw new Error('You must be 18 or older to use KRAVE');
+        const ageNum = form.age ? Number(form.age) : NaN;
+        if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
         const city = CITIES.find((c) => c.name === form.city) || CITIES[0];
         res = await api.register({
           email: form.email,
@@ -260,6 +260,7 @@ function AuthScreen({ onAuth }) {
           age: ageNum,
           gender: form.gender,
           show_me: form.show_me,
+          termsAccepted: agreed,
           bio: form.bio,
           interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
           lat: city.lat,
@@ -346,10 +347,10 @@ function AuthScreen({ onAuth }) {
             </>
           )}
           <label>Email<input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required placeholder="you@example.com" /></label>
-          <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required placeholder="••••••••" /></label>
+          <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required minLength={mode === 'register' ? 8 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} placeholder={mode === 'register' ? 'At least 8 characters' : '••••••••'} /></label>
           {mode === 'register' && (
             <label className="check-row">
-              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} required />
               <span>I confirm I am 18+ and agree to the <button type="button" className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> & <button type="button" className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy Policy</button></span>
             </label>
           )}

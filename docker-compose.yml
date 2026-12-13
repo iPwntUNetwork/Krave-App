@@ -1,6 +1,6 @@
 # Self-host KRAVE on a Linux VPS. PostgreSQL is bundled in the app image;
 # Caddy provides public HTTPS for krave.aetherkey.pro.
-#   cp .env.example .env       # set strong JWT_SECRET + POSTGRES_PASSWORD
+#   cp .env.example .env       # set secrets, Resend key + verified sender, and ADMIN_EMAILS
 #   docker compose up -d --build
 # Mount/persist /data for the PostgreSQL cluster and profile uploads.
 services:

@@ -1,7 +1,7 @@
 // KRAVE data layer — one async interface, two engines.
 //
-//   DATABASE_URL set   -> PostgreSQL (production: Railway / Neon / Fly)
-//   DATABASE_URL unset -> SQLite     (local dev / preview sandbox)
+//   DATABASE_URL set   -> PostgreSQL (external or bundled Docker server)
+//   DATABASE_URL unset -> SQLite     (local development only)
 //
 // The app always calls `await db.get(sql, params)` / `db.all` / `db.run`,
 // so switching engines is a one-env-var change.
@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS users (
   city TEXT DEFAULT '',
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
+  legal_accepted_at TEXT,
   last_active TEXT,
   created_at TEXT DEFAULT (datetime('now'))
 );
@@ -100,6 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
 
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
+  if (!cols.includes('legal_accepted_at')) db.exec('ALTER TABLE users ADD COLUMN legal_accepted_at TEXT');
   if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
   if (!cols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0');
   if (!cols.includes('is_banned')) db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0');
@@ -187,6 +189,7 @@ CREATE TABLE IF NOT EXISTS users (
   city TEXT DEFAULT '',
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
+  legal_accepted_at TIMESTAMPTZ,
   last_active TIMESTAMPTZ,
   created_at TIMESTAMPTZ DEFAULT now()
 );
@@ -239,6 +242,7 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS legal_accepted_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INTEGER DEFAULT 0;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;

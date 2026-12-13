@@ -21,7 +21,7 @@ KRAVE is configured for a Linux VPS. The production image contains the app and i
    git clone https://github.com/iPwntUNetwork/Krave-App.git krave
    cd krave
    cp .env.example .env
-   nano .env  # set JWT_SECRET and POSTGRES_PASSWORD to separate `openssl rand -hex 32` values
+   nano .env  # set separate strong JWT_SECRET/POSTGRES_PASSWORD values, Resend key + verified sender, and ADMIN_EMAILS
    docker compose up -d --build
    docker compose logs -f app caddy
    ```
