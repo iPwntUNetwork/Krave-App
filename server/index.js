@@ -10,7 +10,8 @@ const db = require('./db');
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: true } });
+const corsOrigins = (process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter((s) => s && s !== '*');
+const io = new Server(server, { cors: { origin: corsOrigins.length ? corsOrigins : false } });
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = process.env.PORT || 3000;
@@ -38,9 +39,13 @@ const uploadsDir = process.env.UPLOADS_DIR || path.join(__dirname, 'public', 'up
 fs.mkdirSync(uploadsDir, { recursive: true });
 
 app.set('trust proxy', 1);
-// CORS: restrict in production via CORS_ORIGIN (comma-separated), open in dev
-const corsOrigins = (process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim()).filter(Boolean);
-app.use(cors(corsOrigins.length && corsOrigins[0] !== '*' ? { origin: corsOrigins } : {}));
+// CORS: same-origin by default; explicitly allow configured origins only.
+// The client is served from this origin, so cross-origin access is disabled by
+// default. Explicitly allow only configured origins when a separate client is used.
+app.use(cors(corsOrigins.length ? { origin: corsOrigins } : { origin: false }));
+if (IS_PROD && (!process.env.CORS_ORIGIN || process.env.CORS_ORIGIN.trim() === '*')) {
+  console.warn('[security] CORS_ORIGIN is unset or wildcard; cross-origin requests are disabled by default.');
+}
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
@@ -98,9 +103,6 @@ function signToken(user) {
 function extractToken(req) {
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ')) return h.slice(7);
-  if (req.query.token) return String(req.query.token);
-  const xt = req.headers['x-auth-token'];
-  if (xt) return String(xt);
   const cookie = req.headers.cookie || '';
   const m = cookie.match(/(?:^|;\s*)krave_token=([^;]+)/);
   if (m) return decodeURIComponent(m[1]);
@@ -163,8 +165,6 @@ async function publicUser(u) {
     gender: u.gender,
     bio: u.bio,
     interests,
-    lat: u.lat,
-    lng: u.lng,
     city: u.city,
     avatar_url: u.avatar_url || gallery[0] || '',
     photos: gallery,
@@ -288,7 +288,7 @@ app.post('/api/auth/forgot', authLimiter, ah(async (req, res) => {
       await db.run('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0', [user.id]).catch(() => {});
       await db.run('INSERT INTO password_resets (user_id, token_hash, expires_at) VALUES (?, ?, ?)', [user.id, hash, expires]);
       const base = (process.env.APP_URL || '').replace(/\/$/, '');
-      const url = base ? `${base}/?reset=${raw}` : `/?reset=${raw}`;
+      const url = base ? `${base}/#reset=${raw}` : `/#reset=${raw}`;
       await sendResetEmail(user.email, url);
     }
   }
@@ -372,7 +372,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
      AND NOT EXISTS (SELECT 1 FROM likes WHERE from_user = ? AND to_user = l.from_user)`,
     [me.id, me.id]
   );
-  res.json({ ...(await publicUser(me)), email: me.email, incoming_likes: Number(incoming.c) });
+  res.json({ ...(await publicUser(me)), email: me.email, lat: me.lat, lng: me.lng, incoming_likes: Number(incoming.c) });
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
@@ -520,6 +520,8 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
   const otherId = parseInt(req.params.userId);
   const other = await db.get('SELECT * FROM users WHERE id = ?', [otherId]);
   if (!other) return res.status(404).json({ error: 'User not found' });
+  if ((await blockedIds(req.user.id)).has(otherId)) return res.status(403).json({ error: 'You cannot access this conversation' });
+  if (!(await isMatch(req.user.id, otherId))) return res.status(403).json({ error: 'You can only access conversations with matches' });
   await db.run('UPDATE messages SET read = 1 WHERE sender_id = ? AND receiver_id = ?', [otherId, req.user.id]);
   const messages = await db.all(
     `SELECT * FROM messages
@@ -768,11 +770,13 @@ app.post('/api/report', auth, writeLimiter, ah(async (req, res) => {
 }));
 
 // ---------- realtime ----------
-io.use((socket, next) => {
-  const token = (socket.handshake.auth && socket.handshake.auth.token) || socket.handshake.query.token;
+io.use(async (socket, next) => {
+  const token = socket.handshake.auth && socket.handshake.auth.token;
   if (!token) return next(new Error('No token'));
   try {
     socket.user = jwt.verify(token, JWT_SECRET);
+    const account = await db.get('SELECT id, is_banned FROM users WHERE id = ?', [socket.user.id]);
+    if (!account || account.is_banned) return next(new Error('Account unavailable'));
     next();
   } catch {
     next(new Error('Invalid token'));
@@ -833,8 +837,10 @@ io.on('connection', async (socket) => {
   socket.on('typing', async ({ toUserId, isTyping } = {}) => {
     if (!toUserId) return;
     try {
-      if ((await blockedIds(socket.user.id)).has(parseInt(toUserId, 10))) return;
-    } catch { /* allow */ }
+      const targetId = parseInt(toUserId, 10);
+      if ((await blockedIds(socket.user.id)).has(targetId)) return;
+      if (!(await isMatch(socket.user.id, targetId))) return;
+    } catch { return; }
     io.to(`user:${toUserId}`).emit('typing', { fromUserId: socket.user.id, isTyping: !!isTyping });
   });
 });
@@ -869,8 +875,8 @@ async function start() {
     await db.migrate();
     console.log('Postgres schema ready');
   }
-  // seed demo data on an empty database in production (first boot convenience)
-  if (process.env.SEED_ON_EMPTY === 'true') {
+  // Demo seeding is opt-in and never runs on production deployments.
+  if (!IS_PROD && process.env.SEED_ON_EMPTY === 'true') {
     const row = await db.get('SELECT COUNT(*) AS c FROM users');
     if (Number(row.c) === 0) {
       const { seed } = require('./seed');

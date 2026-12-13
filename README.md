@@ -10,19 +10,13 @@ Location-based social app — profiles, photo galleries, nearby discovery, match
 
 This is the fastest path to a public URL. Railway gives you a managed Postgres and runs the Dockerfile.
 
-### 1. Push this folder to GitHub
+### 1. Connect the GitHub repository
 
-```bash
-cd krave
-git init && git add -A && git commit -m "KRAVE — ready to deploy"
-# create an empty repo on github.com, then:
-git remote add origin https://github.com/YOURNAME/krave.git
-git push -u origin main
-```
+The project is already hosted on GitHub. In Railway, connect the `iPwntUNetwork/Krave-App` repository and deploy the active launch branch (or merge it into your production branch first).
 
 ### 2. Create the Railway project
 
-1. Go to **[railway.app](https://railway.app)** → **New Project** → **Deploy from GitHub repo** → pick `krave`
+1. Go to **[railway.app](https://railway.app)** → **New Project** → **Deploy from GitHub repo** → pick `Krave-App`
 2. In the same project: **New → Database → Add PostgreSQL**
 3. Open the **app service → Variables** and add:
 
@@ -31,11 +25,11 @@ git push -u origin main
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` *(reference the Postgres service)* |
 | `DATABASE_SSL` | `false` |
 | `JWT_SECRET` | output of `openssl rand -hex 32` |
-| `SEED_ON_EMPTY` | `true` (first launch seeds demo users; set `false` later) |
+| `SEED_ON_EMPTY` | `false` (do not seed fake profiles in production) |
 
 4. **Settings → Networking → Generate Domain** — that's your live URL.
 
-Railway builds the Dockerfile, creates the schema, seeds the demo data, and serves the app. First boot takes ~2 minutes.
+Railway builds the Dockerfile, creates the schema, and serves the app. First boot takes ~2 minutes. Keep `SEED_ON_EMPTY=false` for a real public launch; only seed a throwaway development/test database (`NODE_ENV` must not be `production`).
 
 > **Photo uploads on Railway:** the container filesystem is ephemeral, so uploaded photos vanish on redeploy. For a real launch, add a volume mounted at `/data` (Settings → Volumes) — `UPLOADS_DIR=/data/uploads` is already wired. Or move uploads to S3/Cloudinary later.
 
@@ -46,7 +40,7 @@ curl https://YOUR-APP.up.railway.app/api/health
 # {"ok":true,"app":"KRAVE","engine":"postgres",...}
 ```
 
-Open the URL and log in with **demo@krave.app / demo1234**.
+Open the URL and register a real 18+ account. Do not enable demo seeding on the public database.
 
 ---
 
@@ -67,7 +61,7 @@ That starts **Postgres 16 + the app** on the same box:
 - App → `http://SERVER_IP:3000`
 - Postgres → internal network only, data in the `pgdata` Docker volume
 - Uploaded photos → `appdata` volume (`/data/uploads`)
-- Schema auto-created, demo data auto-seeded on first boot
+- Schema auto-created; demo seed is disabled by default
 
 Put nginx/Caddy in front for HTTPS (Caddy is two lines: `caddy reverse-proxy --from yourdomain.com --to localhost:3000`).
 
@@ -97,14 +91,15 @@ fly deploy
 
 ```bash
 # backend (SQLite — zero setup)
-cd server && npm install && node seed.js && npm start
+cd client && npm install && npm run build
+cd ../server && npm install && npm start
 # → http://localhost:3000
 
 # frontend dev server with hot reload (optional)
 cd client && npm install && npm run dev
 ```
 
-**Demo login:** `demo@krave.app` / `demo1234`
+**Local demo data:** run `node seed.js` only against a local/test database; never seed the public database.
 
 To run locally against Postgres instead of SQLite:
 
@@ -123,7 +118,7 @@ DATABASE_URL=postgres://user:pass@localhost:5432/krave DATABASE_SSL=false npm st
 | `DATABASE_SSL` | `true` | Set `false` for local/Docker Postgres. |
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
 | `PORT` | `3000` | Injected by Railway/Fly automatically. |
-| `SEED_ON_EMPTY` | `false` | Seed demo users when the database is empty (first deploy). |
+| `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
 | `UPLOADS_DIR` | `server/public/uploads` | Where profile photos are written. Use a volume path in production. |
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
@@ -178,7 +173,10 @@ Browser suite (Playwright): auth flow, discovery, swiping, chat, photo gallery, 
 | GET | `/api/search` | Browse/search users: `?q&distance&minAge&maxAge&interests&sort&online` |
 | GET | `/api/interests` | Most popular interests (for filter chips) |
 | GET | `/api/matches` | Matches + unread counts |
-| GET / POST | `/api/messages/:userId` | Conversation / send |
+| GET / POST | `/api/messages/:userId` | Matched conversation / send |
+| POST | `/api/auth/forgot`, `/api/auth/reset` | Password reset flow |
+| DELETE | `/api/me` | Delete account and associated data |
+| GET / POST | `/api/admin/reports` and moderation routes | Admin-only report review / ban controls |
 | POST | `/api/block`, `/api/report` | Safety |
 
 Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
@@ -192,7 +190,7 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 - ✅ Rate limiting on auth + write endpoints
 - ✅ Graceful shutdown (SIGTERM) — safe for container restarts
 - ✅ Request logging (quiet in prod, errors always logged)
-- ✅ `SEED_ON_EMPTY` first-boot seeding
+- ✅ `SEED_ON_EMPTY` opt-in test seeding (disabled for public launches)
 - ✅ Multi-stage Dockerfile (~slim final image)
 - ✅ Health endpoint with DB check
 - ✅ Static assets with long cache, HTML no-cache (instant deploys)
@@ -222,7 +220,7 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 | `APP_URL` | your live URL (e.g. `https://krave.up.railway.app`) — used in password-reset emails |
 | `RESEND_API_KEY` | *(optional)* Resend API key for password-reset emails. Without it, reset links are logged to server console only. |
 | `EMAIL_FROM` | e.g. `KRAVE <noreply@yourdomain.com>` |
-| `CORS_ORIGIN` | your domain (e.g. `https://yourdomain.com`) — leave unset/`*` only for testing |
+| `CORS_ORIGIN` | optional allowed origin(s) if hosting frontend separately; same-origin needs no CORS |
 
 **Launch checklist:**
 1. Deploy to Railway (steps above), add a Volume at `/data` for photos.

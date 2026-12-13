@@ -25,6 +25,24 @@ Demo login (dev only): `demo@krave.app / demo1234`
 
 ---
 
+## 🚀 Work completed in the current launch sprint
+
+- [x] Server-side 18+ validation on signup and age edits; required signup acknowledgement
+- [x] Match + block checks on REST and Socket.IO message send, conversation history, and typing
+- [x] Production demo button hidden; server seeding guarded from `NODE_ENV=production`; deployment defaults now seed-off
+- [x] Signup `show_me` preference is persisted
+- [x] Terms, Privacy, Safety pages (starter copy; not legal advice), public campaign landing content and OG metadata
+- [x] Account deletion endpoint and Profile control
+- [x] Password reset token flow (one-hour expiry, hashed token, single use); production email still requires Resend setup
+- [x] Admin reports list, resolve, ban/unban endpoints and Profile moderation view (`ADMIN_EMAILS`)
+- [x] Same-origin CORS default, removed URL-token auth, secure profile coordinates (precise coordinates returned only to owner)
+- [x] PWA icons, service worker, launch metadata; Railway/Fly port/deploy settings; backup script; env template and ignore rules
+- [x] Client production build succeeds; server source syntax checks pass
+
+**Not yet live / must be done by the operator:** configure Railway + Postgres and persistent `/data` volume; set real secrets and `APP_URL`; configure Resend and a verified sender; set `ADMIN_EMAILS`; register a custom domain if desired; run the end-to-end production smoke checks below. Runtime server integration testing was blocked in this sandbox because its native SQLite module could not fetch matching Node headers.
+
+---
+
 ## 🔴 P0 — Must fix BEFORE anyone signs up (legal / safety / security)
 
 ### 1. No 18+ enforcement on the server

@@ -32,11 +32,7 @@ export function setToken(t) {
 
 async function req(path, options = {}) {
   const token = getToken();
-  // Pass the token via header AND query string so a proxy that drops one
-  // of them still lets the request authenticate.
-  const url = token
-    ? `${API}${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
-    : API + path;
+  const url = API + path;
 
   let res;
   try {
@@ -44,7 +40,7 @@ async function req(path, options = {}) {
       ...options,
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}`, 'X-Auth-Token': token } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },
     });

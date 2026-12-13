@@ -232,7 +232,7 @@ function AuthScreen({ onAuth }) {
   const [view, setView] = useState('auth'); // auth | forgot | legal
   const [legalKind, setLegalKind] = useState('terms');
   const [resetToken] = useState(() => {
-    try { return new URLSearchParams(window.location.search).get('reset'); } catch { return null; }
+    try { return new URLSearchParams(window.location.hash.slice(1)).get('reset'); } catch { return null; }
   });
   const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', show_me: 'everyone', city: CITIES[0].name, bio: '', interests: '' });
   const [agreed, setAgreed] = useState(false);
@@ -1323,7 +1323,7 @@ export default function App() {
     if (!me) return;
     if (!socketRef.current) {
       const tk = getToken();
-      const s = io({ auth: { token: tk }, query: { token: tk } });
+      const s = io({ auth: { token: tk } });
       socketRef.current = s;
       setSocket(s);
       s.on('message:new', () => loadMatches());

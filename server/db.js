@@ -100,15 +100,11 @@ CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
   const rcols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
   if (!rcols.includes('resolved')) db.exec('ALTER TABLE reports ADD COLUMN resolved INTEGER DEFAULT 0');
 
-  // SQLite has no RETURNING support in older syntax we rely on for `id`,
-  // and `INSERT OR REPLACE`/`OR IGNORE` are SQLite-only. Both engines accept
-  // these translations:
+  // Keep SQLite's native INSERT OR REPLACE / INSERT OR IGNORE semantics.
+  // The Postgres adapter translates those statements to ON CONFLICT clauses.
   function translate(sql) {
-    return sql
-      .replace(/INSERT OR REPLACE INTO likes/gi, 'INSERT INTO likes')
-      .replace(/INSERT OR IGNORE INTO blocks/gi, 'INSERT INTO blocks');
+    return sql;
   }
-  // note: for SQLite the ON CONFLICT upserts are appended by callers when needed
 
   return {
     engine: 'sqlite',
