@@ -4,14 +4,14 @@
 
 ## Readiness summary
 
-**Not ready for public launch yet.** The main application-side fixes and an in-app Contact & Privacy Requests page/inbox are implemented on the current branch and tracked in [PR #5](https://github.com/iPwntUNetwork/Krave-App/pull/5). Remaining launch blockers include legal review and identifying the data controller in the privacy notice, real Resend configuration, and the VPS/DNS/deployment and operational checks below. No production deployment is configured or claimed.
+**Not ready for public launch yet.** The main application-side fixes and an in-app Contact & Privacy Requests page/inbox are implemented on the current branch and tracked in [PR #5](https://github.com/iPwntUNetwork/Krave-App/pull/5). The privacy notice now identifies **KRAVE App** as the service operator. Remaining launch blockers include legal review of the operator disclosure, real Resend configuration, and the VPS/DNS/deployment and operational checks below. No production deployment is configured or claimed.
 
 Status key: **[x]** implemented and checked in code; **[~]** partially complete; **[ ]** operator action or outstanding work.
 
 ## P0 — Required before public signups
 
 - [x] **18+ enforcement:** Registration requires an integer age of 18–99; invalid/underage accounts are rejected at login and authenticated HTTP/socket access. Profile age edits are validated too. This is a self-declared age gate, not DOB or identity verification.
-- [~] **Terms, Privacy and affirmative age/legal consent:** Signup requires the checkbox in the UI and `termsAccepted: true` at the API; acceptance time is stored. Starter Terms/Privacy/Safety copy and a same-origin `/support` request page/inbox are present. **Before launch:** obtain appropriate Australian legal/privacy review and identify the data controller/operator in the policy; starter text is not legal advice.
+- [~] **Terms, Privacy and affirmative age/legal consent:** Signup requires the checkbox in the UI and `termsAccepted: true` at the API; acceptance time is stored. Starter Terms/Privacy/Safety copy identifies KRAVE App as service operator, and a same-origin `/support` request page/inbox is present. **Before launch:** obtain appropriate Australian legal/privacy review and confirm whether any formal entity/address disclosures are required; starter text is not legal advice.
 - [x] **Match-required messaging:** REST history/send and Socket.IO message/typing handlers require a mutual match and respect blocks. Smoke-tested unmatched rejection and matched send.
 - [x] **Report moderation:** Admin report list, resolve, ban/unban, and reported-user photo review/removal are available in the Profile moderation view. The admin photo-removal flow is API-smoke-tested. No automated NSFW screening is included; use manual review for reports.
 - [~] **Password reset:** Hashed, one-hour, single-use reset tokens and Resend delivery are implemented. Production startup fails unless `RESEND_API_KEY` and a non-placeholder `EMAIL_FROM` are supplied. **Before launch:** configure a real Resend key and verified sender, then verify actual delivery and the reset flow. Email verification is not implemented.
@@ -41,7 +41,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 
 ## Production operator checklist
 
-- [ ] Get legal/privacy review; identify the data controller/operator in the notice and publish/test `/support` on the live domain.
+- [ ] Get legal/privacy review of the KRAVE App operator disclosure; confirm any required formal entity/address details and publish/test `/support` on the live domain.
 - [ ] Confirm an admin account via `ADMIN_EMAILS` and exercise report review/photo removal.
 - [ ] Provision a Linux VPS; point `krave.aetherkey.pro` DNS to it and allow TCP 80/443.
 - [ ] Copy `.env.example` to `.env`; set unique strong `JWT_SECRET` and `POSTGRES_PASSWORD`, `SEED_ON_EMPTY=false`, `APP_URL`, `ADMIN_EMAILS`, `RESEND_API_KEY`, and a verified `EMAIL_FROM`.

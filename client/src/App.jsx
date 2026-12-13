@@ -126,6 +126,7 @@ const LEGAL = {
   privacy: {
     title: 'Privacy Policy',
     body: [
+      'KRAVE App operates this service and is responsible for handling the personal information described in this Privacy Policy.',
       'We collect your email, name, age, gender, bio, interests, suburb/location, and photos so other people can find and match with you.',
       'Your email is never shown publicly. Your location is shown as distance/suburb, not an exact address.',
       'We use your data to run KRAVE: discovery, matching, chat, safety (block/report), and password reset emails.',
