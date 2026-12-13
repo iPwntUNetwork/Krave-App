@@ -127,6 +127,7 @@ const writeLimiter = rateLimit({ windowMs: 60_000, max: 120 });
 // ---------- static assets ----------
 app.use('/avatars', express.static(path.join(__dirname, 'public', 'avatars'), { maxAge: '7d' }));
 app.use('/uploads', express.static(uploadsDir, { maxAge: '30d', immutable: true }));
+app.use(['/avatars', '/uploads'], (req, res) => res.sendStatus(404));
 
 // ---------- helpers ----------
 function signToken(user) {
@@ -385,7 +386,38 @@ app.get('/api/admin/reports', adminAuth, ah(async (req, res) => {
 }));
 
 app.post('/api/admin/reports/:id/resolve', adminAuth, ah(async (req, res) => {
-  await db.run('UPDATE reports SET resolved = 1 WHERE id = ?', [parseInt(req.params.id)]);
+  const reportId = Number(req.params.id);
+  if (!Number.isInteger(reportId) || reportId < 1) return res.status(400).json({ error: 'Invalid report id' });
+  const result = await db.run('UPDATE reports SET resolved = 1 WHERE id = ?', [reportId]);
+  if (!result.changes) return res.status(404).json({ error: 'Report not found' });
+  res.json({ ok: true });
+}));
+
+app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
+  const userId = Number(req.params.id);
+  if (!Number.isInteger(userId) || userId < 1) return res.status(400).json({ error: 'Invalid user id' });
+  const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  const photos = await db.all('SELECT id, url, position FROM photos WHERE user_id = ? ORDER BY position, id', [userId]);
+  res.json(photos.map((photo) => ({ ...photo, is_avatar: photo.url === user.avatar_url })));
+}));
+
+app.delete('/api/admin/users/:id/photos/:photoId', adminAuth, ah(async (req, res) => {
+  const userId = Number(req.params.id);
+  const photoId = Number(req.params.photoId);
+  if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(photoId) || photoId < 1) {
+    return res.status(400).json({ error: 'Invalid user or photo id' });
+  }
+  const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
+  if (!user) return res.status(404).json({ error: 'User not found' });
+  const photo = await db.get('SELECT id, url FROM photos WHERE id = ? AND user_id = ?', [photoId, userId]);
+  if (!photo) return res.status(404).json({ error: 'Photo not found' });
+  await db.run('DELETE FROM photos WHERE id = ? AND user_id = ?', [photoId, userId]);
+  if (user.avatar_url === photo.url) {
+    const next = await db.get('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id LIMIT 1', [userId]);
+    await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [next ? next.url : '', userId]);
+  }
+  deletePhotoFile(photo.url);
   res.json({ ok: true });
 }));
 

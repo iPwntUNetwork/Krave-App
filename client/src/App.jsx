@@ -1108,12 +1108,33 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminReports, setAdminReports] = useState([]);
   const [adminError, setAdminError] = useState('');
+  const [adminPhotoTarget, setAdminPhotoTarget] = useState(null);
+  const [adminPhotos, setAdminPhotos] = useState([]);
+  const [adminPhotosLoading, setAdminPhotosLoading] = useState(false);
   useEffect(() => {
     api.adminReports().then((rows) => { setIsAdmin(true); setAdminReports(rows); }).catch(() => setIsAdmin(false));
   }, []);
   const resolveReport = async (id) => { try { await api.adminResolveReport(id); setAdminReports((rs) => rs.map((r) => r.id === id ? { ...r, resolved: 1 } : r)); } catch (e) { setAdminError(e.message); } };
   const banUser = async (id) => { if (!window.confirm('Ban this user? They will be suspended immediately.')) return; try { await api.adminBan(id); } catch (e) { setAdminError(e.message); } };
   const unbanUser = async (id) => { try { await api.adminUnban(id); } catch (e) { setAdminError(e.message); } };
+  const reviewUserPhotos = async (userId) => {
+    if (adminPhotoTarget === userId) { setAdminPhotoTarget(null); setAdminPhotos([]); return; }
+    setAdminError('');
+    setAdminPhotoTarget(userId);
+    setAdminPhotos([]);
+    setAdminPhotosLoading(true);
+    try { setAdminPhotos(await api.adminUserPhotos(userId)); }
+    catch (e) { setAdminError(e.message); }
+    finally { setAdminPhotosLoading(false); }
+  };
+  const removeAdminPhoto = async (userId, photo) => {
+    if (!window.confirm('Remove this photo from the reported profile? This cannot be undone.')) return;
+    setAdminError('');
+    try {
+      await api.adminDeleteUserPhoto(userId, photo.id);
+      setAdminPhotos((photos) => photos.filter((p) => p.id !== photo.id));
+    } catch (e) { setAdminError(e.message); }
+  };
   const deleteAccount = async () => {
     if (!window.confirm('Delete your account? This removes your profile, photos, likes and messages permanently.')) return;
     if (!window.confirm('Are you sure? This cannot be undone.')) return;
@@ -1303,9 +1324,22 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
                 <div><strong>{r.reported_name}</strong> ({r.reported_email}) — {r.reason}{r.details ? `: ${r.details}` : ''} {r.resolved ? '✅' : ''}</div>
                 <div className="admin-actions">
                   {!r.resolved && <button className="btn-ghost" onClick={() => resolveReport(r.id)}>Resolve</button>}
+                  <button className="btn-ghost" onClick={() => reviewUserPhotos(r.reported_id)}>{adminPhotoTarget === r.reported_id ? 'Hide photos' : 'Review photos'}</button>
                   <button className="btn-ghost" onClick={() => banUser(r.reported_id)}>Ban</button>
                   <button className="btn-ghost" onClick={() => unbanUser(r.reported_id)}>Unban</button>
                 </div>
+                {adminPhotoTarget === r.reported_id && (
+                  <div className="admin-photo-list">
+                    {adminPhotosLoading && <p className="auth-note">Loading photos…</p>}
+                    {!adminPhotosLoading && adminPhotos.length === 0 && <p className="auth-note">No uploaded photos on this profile.</p>}
+                    {adminPhotos.map((photo) => (
+                      <div className="admin-photo" key={photo.id}>
+                        <a href={photo.url} target="_blank" rel="noreferrer"><img src={photo.url} alt={`${r.reported_name}'s profile`} /></a>
+                        <div>{photo.is_avatar ? 'Profile photo' : 'Gallery photo'} <button className="btn-ghost btn-small danger-ghost" onClick={() => removeAdminPhoto(r.reported_id, photo)}>Remove</button></div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
           </div>

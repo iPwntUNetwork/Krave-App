@@ -103,6 +103,8 @@ export const api = {
     req('/report', { method: 'POST', body: JSON.stringify({ userId, reason, details }) }),
   adminReports: () => req('/admin/reports'),
   adminResolveReport: (id) => req(`/admin/reports/${id}/resolve`, { method: 'POST' }),
+  adminUserPhotos: (id) => req(`/admin/users/${id}/photos`),
+  adminDeleteUserPhoto: (userId, photoId) => req(`/admin/users/${userId}/photos/${photoId}`, { method: 'DELETE' }),
   adminBan: (id) => req(`/admin/users/${id}/ban`, { method: 'POST' }),
   adminUnban: (id) => req(`/admin/users/${id}/unban`, { method: 'POST' }),
 };
