@@ -103,6 +103,9 @@ function signToken(user) {
 function extractToken(req) {
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ')) return h.slice(7);
+  // Some embedded development previews strip Authorization and cookies at the
+  // reverse proxy. Permit URL tokens only outside production for that fallback.
+  if (!IS_PROD && req.query.token) return String(req.query.token);
   const cookie = req.headers.cookie || '';
   const m = cookie.match(/(?:^|;\s*)krave_token=([^;]+)/);
   if (m) return decodeURIComponent(m[1]);
@@ -771,7 +774,8 @@ app.post('/api/report', auth, writeLimiter, ah(async (req, res) => {
 
 // ---------- realtime ----------
 io.use(async (socket, next) => {
-  const token = socket.handshake.auth && socket.handshake.auth.token;
+  const token = (socket.handshake.auth && socket.handshake.auth.token) ||
+    (!IS_PROD && socket.handshake.query.token);
   if (!token) return next(new Error('No token'));
   try {
     socket.user = jwt.verify(token, JWT_SECRET);

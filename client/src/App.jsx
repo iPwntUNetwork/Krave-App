@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
-import { api, getToken, setToken } from './api';
+import { api, getToken, setToken, usesPreviewAuthFallback } from './api';
 
 const CITIES = [
   { name: 'Melbourne CBD', lat: -37.8136, lng: 144.9631 },
@@ -1323,7 +1323,10 @@ export default function App() {
     if (!me) return;
     if (!socketRef.current) {
       const tk = getToken();
-      const s = io({ auth: { token: tk } });
+      const s = io({
+        auth: { token: tk },
+        ...(usesPreviewAuthFallback ? { query: { token: tk } } : {}),
+      });
       socketRef.current = s;
       setSocket(s);
       s.on('message:new', () => loadMatches());
