@@ -1,10 +1,10 @@
-# KRAVE — Fly.io deployment (Sydney)
+# KRAVE — Fly.io deployment (Melbourne)
 #   fly launch --no-deploy
-#   fly volumes create krave_data --region syd --size 1
+#   fly volumes create krave_data --region mlb --size 1
 #   fly secrets set JWT_SECRET=$(openssl rand -hex 32) POSTGRES_PASSWORD=$(openssl rand -hex 32)
 #   fly deploy
 app = "krave"
-primary_region = "syd"
+primary_region = "mlb"
 
 [build]
   dockerfile = "Dockerfile"
