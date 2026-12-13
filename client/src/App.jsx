@@ -110,12 +110,135 @@ function fileToDataUrl(file) {
   });
 }
 
+// ---------------- Legal ----------------
+const LEGAL = {
+  terms: {
+    title: 'Terms of Service',
+    body: [
+      'KRAVE is an 18+ social app for meeting people nearby. By creating an account you confirm you are 18 or older.',
+      'Be respectful. No harassment, hate speech, scams, or illegal content. We may remove profiles, photos, or accounts that break these rules.',
+      'You are responsible for what you post. Only upload photos of yourself or photos you have the right to share.',
+      'Meet safely: meet in public places first, tell a friend where you are going, and trust your instincts.',
+      'We may suspend or ban accounts that violate these Terms, including after a report review.',
+      'KRAVE is provided "as is". We are not responsible for what happens when you meet people offline — please take care.',
+    ],
+  },
+  privacy: {
+    title: 'Privacy Policy',
+    body: [
+      'We collect your email, name, age, gender, bio, interests, suburb/location, and photos so other people can find and match with you.',
+      'Your email is never shown publicly. Your location is shown as distance/suburb, not an exact address.',
+      'We use your data to run KRAVE: discovery, matching, chat, safety (block/report), and password reset emails.',
+      'We do not sell your personal information.',
+      'You can delete your account and data at any time from Profile → Delete account. Deletion removes your profile, photos, likes and messages.',
+      'Contact us via the app if you have a privacy question.',
+    ],
+  },
+  safety: {
+    title: 'Safety Tips',
+    body: [
+      'Meet in a public place for your first catch-up and tell a friend where you are going.',
+      'Never send money to someone you have only met online.',
+      'Block and report anyone who makes you uncomfortable — it is instant and anonymous to them.',
+      'Keep personal details (address, workplace, bank info) private until you trust someone.',
+      'If you feel unsafe, leave and contact local authorities on 000 (Australia).',
+    ],
+  },
+};
+
+function LegalScreen({ kind, onBack }) {
+  const doc = LEGAL[kind] || LEGAL.terms;
+  return (
+    <div className="legal-screen">
+      <div className="legal-card">
+        <button className="btn-ghost" onClick={onBack}>← Back</button>
+        <h2>{doc.title}</h2>
+        {doc.body.map((para, i) => <p key={i}>{para}</p>)}
+        <p className="legal-note">KRAVE is for adults 18+ only. Last updated Dec 2026.</p>
+      </div>
+    </div>
+  );
+}
+
+function ForgotPassword({ onBack, onShowLegal }) {
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try { await api.forgotPassword(email); setSent(true); }
+    catch (err) { setError(err.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="auth-screen">
+      <div className="auth-card">
+        <button className="btn-ghost" onClick={onBack}>← Back to login</button>
+        <h2 className="auth-title">Reset password</h2>
+        {sent ? (
+          <p className="auth-note">If an account exists for that email, a reset link is on its way (check spam). The link expires in 1 hour.</p>
+        ) : (
+          <form onSubmit={submit} className="form">
+            <label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required placeholder="you@example.com" /></label>
+            {error && <div className="error">{error}</div>}
+            <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Sending…' : 'Send reset link'}</button>
+          </form>
+        )}
+        <p className="auth-note">By using KRAVE you agree to our <button className="link-btn" onClick={() => onShowLegal('terms')}>Terms</button> and <button className="link-btn" onClick={() => onShowLegal('privacy')}>Privacy Policy</button>.</p>
+      </div>
+    </div>
+  );
+}
+
+function ResetPassword({ token, onDone, onShowLegal }) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try { await api.resetPassword(token, password); setDone(true); }
+    catch (err) { setError(err.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="auth-screen">
+      <div className="auth-card">
+        <h2 className="auth-title">Set a new password</h2>
+        {done ? (
+          <>
+            <p className="auth-note">Password updated. You can now log in.</p>
+            <button className="btn-primary btn-block" onClick={onDone}>Back to login</button>
+          </>
+        ) : (
+          <form onSubmit={submit} className="form">
+            <label>New password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required placeholder="At least 6 characters" /></label>
+            {error && <div className="error">{error}</div>}
+            <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Saving…' : 'Update password'}</button>
+          </form>
+        )}
+        <p className="auth-note">By using KRAVE you agree to our <button className="link-btn" onClick={() => onShowLegal('terms')}>Terms</button> and <button className="link-btn" onClick={() => onShowLegal('privacy')}>Privacy Policy</button>.</p>
+      </div>
+    </div>
+  );
+}
+
 // ---------------- Auth ----------------
 function AuthScreen({ onAuth }) {
   const [mode, setMode] = useState('login');
-  const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', city: CITIES[0].name, bio: '', interests: '' });
+  const [view, setView] = useState('auth'); // auth | forgot | legal
+  const [legalKind, setLegalKind] = useState('terms');
+  const [resetToken] = useState(() => {
+    try { return new URLSearchParams(window.location.search).get('reset'); } catch { return null; }
+  });
+  const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', show_me: 'everyone', city: CITIES[0].name, bio: '', interests: '' });
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const SHOW_DEMO = !import.meta.env.PROD;
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -126,13 +249,17 @@ function AuthScreen({ onAuth }) {
     try {
       let res;
       if (mode === 'register') {
+        if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
+        const ageNum = form.age ? parseInt(form.age, 10) : NaN;
+        if (!Number.isFinite(ageNum) || ageNum < 18) throw new Error('You must be 18 or older to use KRAVE');
         const city = CITIES.find((c) => c.name === form.city) || CITIES[0];
         res = await api.register({
           email: form.email,
           password: form.password,
           name: form.name,
-          age: form.age ? parseInt(form.age) : null,
+          age: ageNum,
           gender: form.gender,
+          show_me: form.show_me,
           bio: form.bio,
           interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
           lat: city.lat,
@@ -161,10 +288,25 @@ function AuthScreen({ onAuth }) {
     setBusy(false);
   };
 
+  if (resetToken) {
+    if (view === 'legal') return <LegalScreen kind={legalKind} onBack={() => setView('auth')} />;
+    return <ResetPassword token={resetToken} onDone={() => { try { window.history.replaceState(null, '', '/'); } catch {} setView('auth'); }} onShowLegal={(k) => { setLegalKind(k); setView('legal'); }} />;
+  }
+  if (view === 'forgot') return <ForgotPassword onBack={() => setView('auth')} onShowLegal={(k) => { setLegalKind(k); setView('legal'); }} />;
+  if (view === 'legal') return <LegalScreen kind={legalKind} onBack={() => setView('auth')} />;
+
   return (
     <div className="auth-screen">
       <div className="auth-hero">
         <img src="/banner.png" alt="KRAVE — Hookups, Party, Play" className="auth-banner" />
+      </div>
+      <div className="landing">
+        <h1 className="landing-title">Skout is shutting down.<br />Meet people nearby on KRAVE.</h1>
+        <p className="landing-sub">Swipe, match, and chat with people around you — same vibe, new home. Free, installable to your home screen, 18+ only.</p>
+        <div className="landing-points">
+          <span>🧭 Discover nearby</span><span>💬 Real-time chat</span><span>🔥 Likes & matches</span><span>🛡️ Block & report</span>
+        </div>
+        <p className="landing-install">📱 <strong>Install:</strong> tap Share → “Add to Home Screen” (iPhone) or menu → “Install app” (Android).</p>
       </div>
       <div className="auth-card">
         <div className="auth-tabs">
@@ -205,11 +347,25 @@ function AuthScreen({ onAuth }) {
           )}
           <label>Email<input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required placeholder="you@example.com" /></label>
           <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required placeholder="••••••••" /></label>
+          {mode === 'register' && (
+            <label className="check-row">
+              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
+              <span>I confirm I am 18+ and agree to the <button type="button" className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> & <button type="button" className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy Policy</button></span>
+            </label>
+          )}
           {error && <div className="error">{error}</div>}
           <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Log in'}</button>
         </form>
-        <button className="btn-ghost btn-block" onClick={demo} disabled={busy}>▶ Try the demo account</button>
-        <p className="auth-note">Demo: demo@krave.app / demo1234 · build 3</p>
+        {mode === 'login' && (
+          <button className="btn-ghost btn-block" onClick={() => setView('forgot')}>Forgot password?</button>
+        )}
+        {SHOW_DEMO && (
+          <>
+            <button className="btn-ghost btn-block" onClick={demo} disabled={busy}>▶ Try the demo account</button>
+            <p className="auth-note">Demo: demo@krave.app / demo1234 · build 3</p>
+          </>
+        )}
+        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button></p>
       </div>
     </div>
   );
@@ -919,6 +1075,22 @@ function ChatScreen({ userId, socket, onBack }) {
 
 // ---------------- Profile ----------------
 function ProfileScreen({ me, onUpdate, onLogout }) {
+  const [legal, setLegal] = useState(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminReports, setAdminReports] = useState([]);
+  const [adminError, setAdminError] = useState('');
+  useEffect(() => {
+    api.adminReports().then((rows) => { setIsAdmin(true); setAdminReports(rows); }).catch(() => setIsAdmin(false));
+  }, []);
+  const resolveReport = async (id) => { try { await api.adminResolveReport(id); setAdminReports((rs) => rs.map((r) => r.id === id ? { ...r, resolved: 1 } : r)); } catch (e) { setAdminError(e.message); } };
+  const banUser = async (id) => { if (!window.confirm('Ban this user? They will be suspended immediately.')) return; try { await api.adminBan(id); } catch (e) { setAdminError(e.message); } };
+  const unbanUser = async (id) => { try { await api.adminUnban(id); } catch (e) { setAdminError(e.message); } };
+  const deleteAccount = async () => {
+    if (!window.confirm('Delete your account? This removes your profile, photos, likes and messages permanently.')) return;
+    if (!window.confirm('Are you sure? This cannot be undone.')) return;
+    try { await api.deleteAccount(); onLogout(); }
+    catch (e) { alert(e.message); }
+  };
   const [form, setForm] = useState({
     name: me.name || '',
     age: me.age || '',
@@ -1088,7 +1260,29 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
         {error && <div className="error">{error}</div>}
         {saved && <div className="success">Profile saved ✓</div>}
         <button className="btn-primary btn-block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
+        <div className="profile-legal">
+          <button className="link-btn" onClick={() => setLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => setLegal('privacy')}>Privacy</button> · <button className="link-btn" onClick={() => setLegal('safety')}>Safety</button>
+        </div>
+        {legal && <LegalScreen kind={legal} onBack={() => setLegal(null)} />}
+        {isAdmin && (
+          <div className="admin-box">
+            <h3>🛡️ Admin — Reports</h3>
+            {adminError && <div className="error">{adminError}</div>}
+            {adminReports.length === 0 && <p className="auth-note">No reports.</p>}
+            {adminReports.map((r) => (
+              <div key={r.id} className="admin-row">
+                <div><strong>{r.reported_name}</strong> ({r.reported_email}) — {r.reason}{r.details ? `: ${r.details}` : ''} {r.resolved ? '✅' : ''}</div>
+                <div className="admin-actions">
+                  {!r.resolved && <button className="btn-ghost" onClick={() => resolveReport(r.id)}>Resolve</button>}
+                  <button className="btn-ghost" onClick={() => banUser(r.reported_id)}>Ban</button>
+                  <button className="btn-ghost" onClick={() => unbanUser(r.reported_id)}>Unban</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
         <button className="btn-danger btn-block" onClick={onLogout}>Log out</button>
+        <button className="btn-ghost btn-block danger-ghost" onClick={deleteAccount}>Delete my account & data</button>
       </div>
     </div>
   );

@@ -68,8 +68,11 @@ export async function health() {
 export const api = {
   register: (body) => req('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
   login: (body) => req('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  forgotPassword: (email) => req('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPassword: (token, password) => req('/auth/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
   me: () => req('/me'),
   updateMe: (body) => req('/me', { method: 'PUT', body: JSON.stringify(body) }),
+  deleteAccount: () => req('/me', { method: 'DELETE' }),
   discover: (params) => req('/discover?' + new URLSearchParams(params)),
   swipe: (userId, type) => req('/swipe', { method: 'POST', body: JSON.stringify({ userId, type }) }),
   matches: () => req('/matches'),
@@ -85,4 +88,8 @@ export const api = {
   block: (userId) => req('/block', { method: 'POST', body: JSON.stringify({ userId }) }),
   report: (userId, reason, details) =>
     req('/report', { method: 'POST', body: JSON.stringify({ userId, reason, details }) }),
+  adminReports: () => req('/admin/reports'),
+  adminResolveReport: (id) => req(`/admin/reports/${id}/resolve`, { method: 'POST' }),
+  adminBan: (id) => req(`/admin/users/${id}/ban`, { method: 'POST' }),
+  adminUnban: (id) => req(`/admin/users/${id}/unban`, { method: 'POST' }),
 };

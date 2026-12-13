@@ -205,3 +205,33 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 3. **Redis adapter** for Socket.io when running multiple app instances
 4. **Email** — password reset, verification
 5. **Legal** — 18+ gate, terms, privacy policy (required for app stores)
+
+---
+
+## 🚨 Launch runbook (Dec 2026 — Skout shutdown 18 Dec)
+
+**Before you advertise, set these Railway variables:**
+
+| Variable | Value |
+|---|---|
+| `JWT_SECRET` | `openssl rand -hex 32` output |
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `DATABASE_SSL` | `false` |
+| `SEED_ON_EMPTY` | `false` (only `true` for a throwaway test) |
+| `ADMIN_EMAILS` | your email (e.g. `you@example.com`) — gives you the Reports admin view in Profile |
+| `APP_URL` | your live URL (e.g. `https://krave.up.railway.app`) — used in password-reset emails |
+| `RESEND_API_KEY` | *(optional)* Resend API key for password-reset emails. Without it, reset links are logged to server console only. |
+| `EMAIL_FROM` | e.g. `KRAVE <noreply@yourdomain.com>` |
+| `CORS_ORIGIN` | your domain (e.g. `https://yourdomain.com`) — leave unset/`*` only for testing |
+
+**Launch checklist:**
+1. Deploy to Railway (steps above), add a Volume at `/data` for photos.
+2. Verify `curl https://YOUR-APP/api/health` → `{"ok":true}`.
+3. Register a test account (18+), swipe, match, chat — confirm strangers **cannot** message you without a match.
+4. Test Forgot password → reset link (check server logs if no Resend key).
+5. Log in as your `ADMIN_EMAILS` account → Profile → Reports (empty = working).
+6. Test on a real phone: install via Share → Add to Home Screen.
+7. **Delete seed/demo users** if you ever seeded prod (or just use a fresh Postgres).
+8. Advertise on Skout **before** the 18th: KRAVE profile bio + group posts with your live URL.
+
+**Backups:** Railway Postgres = automatic. Self-hosted: `BACKUP_DIR=/backups ./scripts/backup.sh` nightly via cron.

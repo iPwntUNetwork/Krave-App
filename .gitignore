@@ -1,0 +1,14 @@
+node_modules/
+.env
+.env.local
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.jwt-dev-secret
+server/public/uploads/
+client/dist/
+dist/
+.DS_Store
+*.log
+npm-debug.log*
