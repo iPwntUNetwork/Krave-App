@@ -372,7 +372,7 @@ function AuthScreen({ onAuth }) {
 }
 
 // ---------------- Discover ----------------
-function DiscoverScreen({ me, onOpenChat }) {
+function DiscoverScreen({ me, onOpenProfile, onMatch }) {
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [filters, setFilters] = useState({ maxDistance: 25, minAge: 18, maxAge: 99 });
@@ -380,7 +380,6 @@ function DiscoverScreen({ me, onOpenChat }) {
   const [showFilters, setShowFilters] = useState(false);
   const [drag, setDrag] = useState({ x: 0, active: false, startX: 0 });
   const [leaving, setLeaving] = useState(null);
-  const [match, setMatch] = useState(null);
   const [error, setError] = useState('');
   const [safetyFor, setSafetyFor] = useState(null);
 
@@ -409,7 +408,7 @@ function DiscoverScreen({ me, onOpenChat }) {
       setDrag({ x: 0, active: false, startX: 0 });
       try {
         const res = await api.swipe(user.id, type);
-        if (res.matched) setMatch(res.match);
+        if (res.matched && res.match) onMatch(res.match);
       } catch { /* ignore */ }
     }, 260);
   };
@@ -510,6 +509,11 @@ function DiscoverScreen({ me, onOpenChat }) {
                 {top.interests?.length > 0 && (
                   <div className="chips">{top.interests.map((i) => <span key={i} className="chip">{i}</span>)}</div>
                 )}
+                <button
+                  className="card-profile-link"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => { e.stopPropagation(); onOpenProfile(top, 'discover'); }}
+                >View full profile <span aria-hidden="true">↗</span></button>
               </div>
             </div>
           </div>
@@ -532,21 +536,35 @@ function DiscoverScreen({ me, onOpenChat }) {
         </>
       )}
 
-      {match && (
-        <div className="modal-overlay">
-          <div className="modal match-modal">
-            <h2>It's a match! 🎉</h2>
-            <div className="match-avatars">
-              <Avatar user={me} size={92} />
-              <span className="match-heart">♥</span>
-              <Avatar user={match} size={92} />
-            </div>
-            <p>You and {match.name} liked each other.</p>
-            <button className="btn-primary btn-block" onClick={() => { setMatch(null); onOpenChat(match.id); }}>Send a message</button>
-            <button className="btn-ghost btn-block" onClick={() => setMatch(null)}>Keep swiping</button>
-          </div>
+    </div>
+  );
+}
+
+function MatchCelebration({ me, user, onClose, onMessage, onViewProfile }) {
+  if (!user) return null;
+  const confetti = Array.from({ length: 34 }, (_, i) => i);
+  return (
+    <div className="match-celebration-overlay" onClick={onClose}>
+      <div className="match-confetti" aria-hidden="true">
+        {confetti.map((i) => (
+          <i key={i} style={{ '--i': i, '--x': `${(i * 37) % 100}%`, '--delay': `${(i % 9) * 0.07}s` }} />
+        ))}
+      </div>
+      <section className="match-celebration" role="dialog" aria-modal="true" aria-labelledby="match-celebration-title" onClick={(e) => e.stopPropagation()}>
+        <button className="match-celebration-close" onClick={onClose} aria-label="Close match celebration">✕</button>
+        <div className="match-eyebrow">✨ THE FEELING IS MUTUAL ✨</div>
+        <h2 id="match-celebration-title">IT'S A MATCH!</h2>
+        <div className="match-portrait-pair">
+          <div className="match-portrait match-portrait-me"><Avatar user={me} size={98} /></div>
+          <span className="match-heart-burst" aria-hidden="true">♥</span>
+          <button className="match-portrait match-portrait-them" onClick={onViewProfile} aria-label={`View ${user.name}'s profile`}><Avatar user={user} size={98} /></button>
         </div>
-      )}
+        <p className="match-caption">You and <strong>{user.name}</strong> liked each other.</p>
+        <p className="match-subcaption">A little spark just turned into something mutual.</p>
+        <button className="btn-primary btn-block match-message-button" onClick={onMessage}>Say hello 💬</button>
+        <button className="btn-ghost btn-block" onClick={onViewProfile}>View {user.name}'s profile</button>
+        <button className="match-keep-going" onClick={onClose}>Keep discovering</button>
+      </section>
     </div>
   );
 }
@@ -743,7 +761,7 @@ function SearchScreen({ me, onOpenProfile }) {
 }
 
 // ---------------- Public profile sheet (opened from search) ----------------
-function ProfileSheet({ user, onClose, onLike, onPass, busy }) {
+function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy }) {
   const [idx, setIdx] = useState(0);
   const photos = user.photos && user.photos.length ? user.photos : [];
   return (
@@ -777,7 +795,11 @@ function ProfileSheet({ user, onClose, onLike, onPass, busy }) {
         </div>
 
         <div className="sheet-actions">
-          {user.my_action === 'like' ? (
+          {user._source === 'discover' ? (
+            <div className="sheet-liked-state">Close this profile to keep swiping.</div>
+          ) : user._source === 'match' ? (
+            <button className="btn-primary btn-block" onClick={onMessage}>Open your chat with {user.name}</button>
+          ) : user.my_action === 'like' ? (
             <div className="sheet-liked-state">💘 You liked {user.name} — waiting for them to like back</div>
           ) : (
             <>
@@ -858,7 +880,7 @@ function SafetySheet({ user, onClose, onBlocked }) {
 }
 
 // ---------------- Likes (who liked you) ----------------
-function LikesScreen({ onLikedBack, onGoDiscover }) {
+function LikesScreen({ onLikedBack, onGoDiscover, onOpenProfile }) {
   const [likes, setLikes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
@@ -917,14 +939,15 @@ function LikesScreen({ onLikedBack, onGoDiscover }) {
       <div className="likes-grid">
         {likes.map((u) => (
           <div key={u.id} className="like-card">
-            <div className="like-card-photo">
-              {u.avatar_url ? <img src={u.avatar_url} alt={u.name} /> : <div className="like-card-initial">{u.name[0]}</div>}
+            <button className="like-card-photo like-card-view" onClick={() => onOpenProfile(u, 'likes')} aria-label={`View ${u.name}'s profile`}>
+              {u.avatar_url ? <img src={u.avatar_url} alt="" /> : <div className="like-card-initial">{u.name[0]}</div>}
               {u.online && <span className="like-online" title="Active now" />}
-            </div>
+            </button>
             <div className="like-card-body">
               <div className="like-card-name">{u.name}, {u.age}</div>
               {u.city && <div className="like-card-city">{u.city}</div>}
               {u.bio && <div className="like-card-bio">{u.bio}</div>}
+              <button className="like-profile-link" onClick={() => onOpenProfile(u, 'likes')}>View profile ↗</button>
               <div className="like-card-actions">
                 <button className="btn-pass-sm" onClick={() => pass(u)} disabled={busyId === u.id}>✕</button>
                 <button className="btn-like-sm" onClick={() => likeBack(u)} disabled={busyId === u.id}>♥</button>
@@ -938,7 +961,7 @@ function LikesScreen({ onLikedBack, onGoDiscover }) {
 }
 
 // ---------------- Matches ----------------
-function MatchesScreen({ matches, onOpenChat }) {
+function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
   if (!matches.length) {
     return (
       <div className="empty">
@@ -952,22 +975,27 @@ function MatchesScreen({ matches, onOpenChat }) {
     <div className="matches-list">
       <h2 className="screen-title">Matches</h2>
       {matches.map((m) => (
-        <button key={m.id} className="match-row" onClick={() => onOpenChat(m.id)}>
-          <span className="match-avatar-wrap">
-            <Avatar user={m} size={56} />
-            {m.online && <span className="online-dot match-online" title="Active now" />}
-          </span>
-          <div className="match-info">
-            <div className="match-name">{m.name}, {m.age}</div>
-            <div className="match-preview">
-              {m.last_message ? (m.last_message.from_me ? 'You: ' : '') + m.last_message.text : 'Say hello! 👋'}
-            </div>
-          </div>
+        <div key={m.id} className="match-row">
+          <button className="match-row-profile" onClick={() => onOpenProfile(m, 'match')} aria-label={`View ${m.name}'s profile`}>
+            <span className="match-avatar-wrap">
+              <Avatar user={m} size={56} />
+              {m.online && <span className="online-dot match-online" title="Active now" />}
+            </span>
+          </button>
+          <button className="match-row-chat" onClick={() => onOpenChat(m.id)} aria-label={`Open chat with ${m.name}`}>
+            <span className="match-info">
+              <span className="match-name">{m.name}, {m.age}</span>
+              <span className="match-preview">
+                {m.last_message ? (m.last_message.from_me ? 'You: ' : '') + m.last_message.text : 'Say hello! 👋'}
+              </span>
+            </span>
+          </button>
           <div className="match-side">
             {m.last_message && <span className="match-time">{timeAgo(m.last_message.created_at)}</span>}
             {m.unread > 0 && <span className="badge">{m.unread}</span>}
+            <button className="match-profile-link" onClick={() => onOpenProfile(m, 'match')}>Profile</button>
           </div>
-        </button>
+        </div>
       ))}
     </div>
   );
@@ -1296,7 +1324,7 @@ export default function App() {
   const [chatWith, setChatWith] = useState(null);
   const [matches, setMatches] = useState([]);
   const [socket, setSocket] = useState(null);
-  const [matchToast, setMatchToast] = useState(null);
+  const [matchCelebration, setMatchCelebration] = useState(null);
   const [sheetUser, setSheetUser] = useState(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   const socketRef = useRef(null);
@@ -1334,10 +1362,9 @@ export default function App() {
       setSocket(s);
       s.on('message:new', () => loadMatches());
       s.on('match:new', (user) => {
-        setMatchToast(user);
+        setMatchCelebration(user);
         loadMatches();
         refreshMe();
-        setTimeout(() => setMatchToast(null), 6000);
       });
     })();
     return () => { cancelled = true; };
@@ -1369,7 +1396,7 @@ export default function App() {
       setSheetUser(null);
       refreshMe();
       loadMatches();
-      if (res.matched && res.match) openChat(res.match.id);
+      if (res.matched && res.match) setMatchCelebration(res.match);
     } catch (e) {
       alert(e.message);
     }
@@ -1377,6 +1404,7 @@ export default function App() {
   };
 
   const openChat = (userId) => setChatWith(userId);
+  const openProfile = (user, source = 'search') => setSheetUser({ ...user, _source: source });
   const closeChat = () => { setChatWith(null); loadMatches(); };
 
   if (booting) return <div className="boot">Loading KRAVE…</div>;
@@ -1393,15 +1421,18 @@ export default function App() {
             onClose={() => setSheetUser(null)}
             onLike={() => sheetSwipe('like')}
             onPass={() => sheetSwipe('pass')}
+            onMessage={() => { setSheetUser(null); openChat(sheetUser.id); }}
             busy={sheetBusy}
           />
         )}
-        {matchToast && (
-          <button className="match-toast" onClick={() => { openChat(matchToast.id); setMatchToast(null); }}>
-            <Avatar user={matchToast} size={44} />
-            <span><strong>It's a match!</strong><br />You and {matchToast.name} liked each other</span>
-            <span className="match-toast-cta">Chat →</span>
-          </button>
+        {matchCelebration && (
+          <MatchCelebration
+            me={me}
+            user={matchCelebration}
+            onClose={() => setMatchCelebration(null)}
+            onMessage={() => { const id = matchCelebration.id; setMatchCelebration(null); openChat(id); }}
+            onViewProfile={() => { openProfile(matchCelebration, 'match'); setMatchCelebration(null); }}
+          />
         )}
         {chatWith ? (
           <ChatScreen userId={chatWith} socket={socket} onBack={closeChat} />
@@ -1414,15 +1445,16 @@ export default function App() {
               )}
             </header>
             <main className="app-main">
-              {tab === 'discover' && <DiscoverScreen me={me} onOpenChat={openChat} />}
-              {tab === 'search' && <SearchScreen me={me} onOpenProfile={setSheetUser} />}
+              {tab === 'discover' && <DiscoverScreen me={me} onOpenProfile={openProfile} onMatch={setMatchCelebration} />}
+              {tab === 'search' && <SearchScreen me={me} onOpenProfile={openProfile} />}
               {tab === 'likes' && (
                 <LikesScreen
-                  onLikedBack={(res) => { if (res.matched) openChat(res.match.id); refreshMe(); loadMatches(); }}
+                  onLikedBack={(res) => { if (res.matched && res.match) setMatchCelebration(res.match); refreshMe(); loadMatches(); }}
                   onGoDiscover={() => setTab('discover')}
+                  onOpenProfile={openProfile}
                 />
               )}
-              {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} />}
+              {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} />}
               {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} />}
             </main>
             <nav className="tabbar">
