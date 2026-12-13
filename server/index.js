@@ -359,6 +359,13 @@ app.post('/api/admin/users/:id/unban', adminAuth, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get('/api/runtime-config', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
+  // only outside production and is enabled in the frontend from this flag.
+  res.json({ previewAuthFallback: !IS_PROD });
+});
+
 app.get('/api/health', ah(async (req, res) => {
   let dbOk = true;
   try { await db.get('SELECT 1 AS ok'); } catch { dbOk = false; }

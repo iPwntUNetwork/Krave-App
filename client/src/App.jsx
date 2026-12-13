@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
-import { api, getToken, setToken, usesPreviewAuthFallback } from './api';
+import { api, getPreviewAuthFallback, getToken, setToken } from './api';
 
 const CITIES = [
   { name: 'Melbourne CBD', lat: -37.8136, lng: 144.9631 },
@@ -1321,11 +1321,14 @@ export default function App() {
 
   useEffect(() => {
     if (!me) return;
-    if (!socketRef.current) {
+    let cancelled = false;
+    (async () => {
+      const useQueryToken = await getPreviewAuthFallback();
+      if (cancelled || socketRef.current) return;
       const tk = getToken();
       const s = io({
         auth: { token: tk },
-        ...(usesPreviewAuthFallback ? { query: { token: tk } } : {}),
+        ...(useQueryToken ? { query: { token: tk } } : {}),
       });
       socketRef.current = s;
       setSocket(s);
@@ -1336,8 +1339,9 @@ export default function App() {
         refreshMe();
         setTimeout(() => setMatchToast(null), 6000);
       });
-    }
-  }, [me, loadMatches]);
+    })();
+    return () => { cancelled = true; };
+  }, [me, loadMatches, refreshMe]);
 
   const handleAuth = async (token) => {
     setToken(token);

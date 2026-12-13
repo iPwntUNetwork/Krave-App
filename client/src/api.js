@@ -1,8 +1,17 @@
 const API = '/api';
-// Arena's embedded preview proxy can strip Authorization/cookies. Use the
-// server's dev-only query-token fallback only on the preview hostname.
-export const usesPreviewAuthFallback =
-  typeof window !== 'undefined' && window.location.hostname.endsWith('.e2b.app');
+// Arena's embedded preview proxy can strip Authorization/cookies. Ask the
+// server whether its dev-only query-token fallback is enabled so tokens are
+// never put in URLs in production, regardless of the public hostname.
+let previewAuthFallbackPromise;
+export function getPreviewAuthFallback() {
+  if (!previewAuthFallbackPromise) {
+    previewAuthFallbackPromise = fetch(`${API}/runtime-config`, { cache: 'no-store' })
+      .then((res) => res.ok ? res.json() : {})
+      .then((config) => config.previewAuthFallback === true)
+      .catch(() => false);
+  }
+  return previewAuthFallbackPromise;
+}
 
 // localStorage can be unavailable (sandboxed iframe preview, private mode).
 // Fall back to an in-memory store so login still works.
@@ -37,7 +46,8 @@ export function setToken(t) {
 async function req(path, options = {}) {
   const token = getToken();
   const baseUrl = API + path;
-  const url = token && usesPreviewAuthFallback
+  const useQueryToken = token ? await getPreviewAuthFallback() : false;
+  const url = token && useQueryToken
     ? `${baseUrl}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`
     : baseUrl;
 
