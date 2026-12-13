@@ -126,12 +126,13 @@ const LEGAL = {
   privacy: {
     title: 'Privacy Policy',
     body: [
+      'KRAVE App operates this service and is responsible for handling the personal information described in this Privacy Policy.',
       'We collect your email, name, age, gender, bio, interests, suburb/location, and photos so other people can find and match with you.',
       'Your email is never shown publicly. Your location is shown as distance/suburb, not an exact address.',
       'We use your data to run KRAVE: discovery, matching, chat, safety (block/report), and password reset emails.',
       'We do not sell your personal information.',
       'You can delete your account and data at any time from Profile → Delete account. Deletion removes your profile, photos, likes and messages.',
-      'For privacy questions or data requests, contact the KRAVE operator using the support details published on the live service.',
+      'For support or privacy requests, use the Contact & Privacy Requests form in KRAVE. We collect the name, email, request type and message you submit so an authorized administrator can review and respond. Requests remain in the administrator inbox until deleted. Do not include passwords or other sensitive information.'
     ],
   },
   safety: {
@@ -155,6 +156,45 @@ function LegalScreen({ kind, onBack }) {
         <h2>{doc.title}</h2>
         {doc.body.map((para, i) => <p key={i}>{para}</p>)}
         <p className="legal-note">KRAVE is for adults 18+ only. Last updated Dec 2026.</p>
+      </div>
+    </div>
+  );
+}
+
+function SupportScreen({ onBack }) {
+  const [form, setForm] = useState({ name: '', email: '', category: 'privacy', message: '' });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [sent, setSent] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try {
+      await api.submitSupportRequest(form);
+      setSent(true);
+      setForm({ name: '', email: '', category: 'privacy', message: '' });
+    } catch (err) { setError(err.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="legal-screen">
+      <div className="legal-card support-card">
+        <button className="btn-ghost" onClick={onBack}>← Back</button>
+        <h2>Contact &amp; Privacy Requests</h2>
+        <p>Use this form for privacy/data requests, account access or deletion help, safety concerns, or other support. An authorized KRAVE administrator will review your request and respond to the email you provide. This form does not send an automatic receipt.</p>
+        <p className="legal-note">Please include only details needed to handle your request. Never send passwords, payment details, or intimate images here. Your request is stored in the admin inbox until an administrator deletes it.</p>
+        {sent ? <div className="success" role="status">Your request has been received for review.</div> : (
+          <form className="form" onSubmit={submit}>
+            <label>Name (optional)<input value={form.name} maxLength={100} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} autoComplete="name" /></label>
+            <label>Email<input type="email" value={form.email} maxLength={254} required onChange={(e) => setForm((f) => ({ ...f, email: e.target.value }))} autoComplete="email" /></label>
+            <label>Request type<select value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>
+              <option value="privacy">Privacy or data request</option><option value="account">Account help</option><option value="safety">Safety concern</option><option value="other">Other</option>
+            </select></label>
+            <label>Message<textarea value={form.message} minLength={5} maxLength={5000} required rows={5} onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="Tell us how we can help…" /></label>
+            {error && <div className="error" role="alert">{error}</div>}
+            <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
+          </form>
+        )}
       </div>
     </div>
   );
@@ -229,7 +269,7 @@ function ResetPassword({ token, onDone, onShowLegal }) {
 // ---------------- Auth ----------------
 function AuthScreen({ onAuth }) {
   const [mode, setMode] = useState('login');
-  const [view, setView] = useState('auth'); // auth | forgot | legal
+  const [view, setView] = useState(() => window.location.pathname === '/support' ? 'support' : 'auth'); // auth | forgot | legal | support
   const [legalKind, setLegalKind] = useState('terms');
   const [resetToken] = useState(() => {
     try { return new URLSearchParams(window.location.hash.slice(1)).get('reset'); } catch { return null; }
@@ -239,6 +279,11 @@ function AuthScreen({ onAuth }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const SHOW_DEMO = !import.meta.env.PROD;
+  useEffect(() => {
+    const syncSupportRoute = () => setView(window.location.pathname === '/support' ? 'support' : 'auth');
+    window.addEventListener('popstate', syncSupportRoute);
+    return () => window.removeEventListener('popstate', syncSupportRoute);
+  }, []);
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -289,6 +334,7 @@ function AuthScreen({ onAuth }) {
     setBusy(false);
   };
 
+  if (view === 'support') return <SupportScreen onBack={() => { try { window.history.replaceState(null, '', '/'); } catch {} setView('auth'); }} />;
   if (resetToken) {
     if (view === 'legal') return <LegalScreen kind={legalKind} onBack={() => setView('auth')} />;
     return <ResetPassword token={resetToken} onDone={() => { try { window.history.replaceState(null, '', '/'); } catch {} setView('auth'); }} onShowLegal={(k) => { setLegalKind(k); setView('legal'); }} />;
@@ -366,7 +412,7 @@ function AuthScreen({ onAuth }) {
             <p className="auth-note">Demo: demo@krave.app / demo1234 · build 3</p>
           </>
         )}
-        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button></p>
+        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button> · <button className="link-btn" onClick={() => { window.history.pushState(null, '', '/support'); setView('support'); }}>Contact &amp; privacy requests</button></p>
       </div>
     </div>
   );
@@ -1108,12 +1154,50 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminReports, setAdminReports] = useState([]);
   const [adminError, setAdminError] = useState('');
+  const [adminPhotoTarget, setAdminPhotoTarget] = useState(null);
+  const [adminPhotos, setAdminPhotos] = useState([]);
+  const [adminPhotosLoading, setAdminPhotosLoading] = useState(false);
+  const [adminSupportRequests, setAdminSupportRequests] = useState([]);
+  const [supportOpen, setSupportOpen] = useState(false);
   useEffect(() => {
-    api.adminReports().then((rows) => { setIsAdmin(true); setAdminReports(rows); }).catch(() => setIsAdmin(false));
+    Promise.all([api.adminReports(), api.adminSupportRequests()])
+      .then(([reports, requests]) => { setIsAdmin(true); setAdminReports(reports); setAdminSupportRequests(requests); })
+      .catch(() => setIsAdmin(false));
   }, []);
   const resolveReport = async (id) => { try { await api.adminResolveReport(id); setAdminReports((rs) => rs.map((r) => r.id === id ? { ...r, resolved: 1 } : r)); } catch (e) { setAdminError(e.message); } };
   const banUser = async (id) => { if (!window.confirm('Ban this user? They will be suspended immediately.')) return; try { await api.adminBan(id); } catch (e) { setAdminError(e.message); } };
   const unbanUser = async (id) => { try { await api.adminUnban(id); } catch (e) { setAdminError(e.message); } };
+  const reviewUserPhotos = async (userId) => {
+    if (adminPhotoTarget === userId) { setAdminPhotoTarget(null); setAdminPhotos([]); return; }
+    setAdminError('');
+    setAdminPhotoTarget(userId);
+    setAdminPhotos([]);
+    setAdminPhotosLoading(true);
+    try { setAdminPhotos(await api.adminUserPhotos(userId)); }
+    catch (e) { setAdminError(e.message); }
+    finally { setAdminPhotosLoading(false); }
+  };
+  const removeAdminPhoto = async (userId, photo) => {
+    if (!window.confirm('Remove this photo from the reported profile? This cannot be undone.')) return;
+    setAdminError('');
+    try {
+      await api.adminDeleteUserPhoto(userId, photo.id);
+      setAdminPhotos((photos) => photos.filter((p) => p.id !== photo.id));
+    } catch (e) { setAdminError(e.message); }
+  };
+  const resolveSupportRequest = async (id) => {
+    try {
+      await api.adminResolveSupportRequest(id);
+      setAdminSupportRequests((rows) => rows.map((row) => row.id === id ? { ...row, status: 'resolved' } : row));
+    } catch (e) { setAdminError(e.message); }
+  };
+  const deleteSupportRequest = async (id) => {
+    if (!window.confirm('Permanently delete this support request?')) return;
+    try {
+      await api.adminDeleteSupportRequest(id);
+      setAdminSupportRequests((rows) => rows.filter((row) => row.id !== id));
+    } catch (e) { setAdminError(e.message); }
+  };
   const deleteAccount = async () => {
     if (!window.confirm('Delete your account? This removes your profile, photos, likes and messages permanently.')) return;
     if (!window.confirm('Are you sure? This cannot be undone.')) return;
@@ -1290,9 +1374,10 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
         {saved && <div className="success">Profile saved ✓</div>}
         <button className="btn-primary btn-block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
         <div className="profile-legal">
-          <button className="link-btn" onClick={() => setLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => setLegal('privacy')}>Privacy</button> · <button className="link-btn" onClick={() => setLegal('safety')}>Safety</button>
+          <button className="link-btn" onClick={() => setLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => setLegal('privacy')}>Privacy</button> · <button className="link-btn" onClick={() => setLegal('safety')}>Safety</button> · <button className="link-btn" onClick={() => setSupportOpen(true)}>Contact &amp; privacy requests</button>
         </div>
         {legal && <LegalScreen kind={legal} onBack={() => setLegal(null)} />}
+        {supportOpen && <SupportScreen onBack={() => setSupportOpen(false)} />}
         {isAdmin && (
           <div className="admin-box">
             <h3>🛡️ Admin — Reports</h3>
@@ -1303,8 +1388,33 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
                 <div><strong>{r.reported_name}</strong> ({r.reported_email}) — {r.reason}{r.details ? `: ${r.details}` : ''} {r.resolved ? '✅' : ''}</div>
                 <div className="admin-actions">
                   {!r.resolved && <button className="btn-ghost" onClick={() => resolveReport(r.id)}>Resolve</button>}
+                  <button className="btn-ghost" onClick={() => reviewUserPhotos(r.reported_id)}>{adminPhotoTarget === r.reported_id ? 'Hide photos' : 'Review photos'}</button>
                   <button className="btn-ghost" onClick={() => banUser(r.reported_id)}>Ban</button>
                   <button className="btn-ghost" onClick={() => unbanUser(r.reported_id)}>Unban</button>
+                </div>
+                {adminPhotoTarget === r.reported_id && (
+                  <div className="admin-photo-list">
+                    {adminPhotosLoading && <p className="auth-note">Loading photos…</p>}
+                    {!adminPhotosLoading && adminPhotos.length === 0 && <p className="auth-note">No uploaded photos on this profile.</p>}
+                    {adminPhotos.map((photo) => (
+                      <div className="admin-photo" key={photo.id}>
+                        <a href={photo.url} target="_blank" rel="noreferrer"><img src={photo.url} alt={`${r.reported_name}'s profile`} /></a>
+                        <div>{photo.is_avatar ? 'Profile photo' : 'Gallery photo'} <button className="btn-ghost btn-small danger-ghost" onClick={() => removeAdminPhoto(r.reported_id, photo)}>Remove</button></div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+            <h4 className="admin-subheading">Contact &amp; privacy requests</h4>
+            {adminSupportRequests.length === 0 && <p className="auth-note">No support requests.</p>}
+            {adminSupportRequests.map((request) => (
+              <div className="admin-row" key={`support-${request.id}`}>
+                <div><strong>{request.category}</strong> · {request.name || 'No name'} · {request.email} · {timeAgo(request.created_at)}{request.status === 'resolved' ? ' · Reviewed' : ''}</div>
+                <p className="admin-request-message">{request.message}</p>
+                <div className="admin-actions">
+                  {request.status !== 'resolved' && <button className="btn-ghost" onClick={() => resolveSupportRequest(request.id)}>Mark reviewed</button>}
+                  <button className="btn-ghost danger-ghost" onClick={() => deleteSupportRequest(request.id)}>Delete request</button>
                 </div>
               </div>
             ))}
@@ -1410,6 +1520,9 @@ export default function App() {
 
   if (booting) return <div className="boot">Loading KRAVE…</div>;
   if (!me) return <AuthScreen onAuth={handleAuth} />;
+  if (window.location.pathname === '/support') {
+    return <SupportScreen onBack={() => { window.history.replaceState(null, '', '/'); setTab('profile'); }} />;
+  }
 
   const unreadTotal = matches.reduce((n, m) => n + (m.unread || 0), 0);
 

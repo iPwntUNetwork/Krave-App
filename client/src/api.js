@@ -101,8 +101,14 @@ export const api = {
   block: (userId) => req('/block', { method: 'POST', body: JSON.stringify({ userId }) }),
   report: (userId, reason, details) =>
     req('/report', { method: 'POST', body: JSON.stringify({ userId, reason, details }) }),
+  submitSupportRequest: (body) => req('/support', { method: 'POST', body: JSON.stringify(body) }),
+  adminSupportRequests: () => req('/admin/support-requests'),
+  adminResolveSupportRequest: (id) => req(`/admin/support-requests/${id}/resolve`, { method: 'POST' }),
+  adminDeleteSupportRequest: (id) => req(`/admin/support-requests/${id}`, { method: 'DELETE' }),
   adminReports: () => req('/admin/reports'),
   adminResolveReport: (id) => req(`/admin/reports/${id}/resolve`, { method: 'POST' }),
+  adminUserPhotos: (id) => req(`/admin/users/${id}/photos`),
+  adminDeleteUserPhoto: (userId, photoId) => req(`/admin/users/${userId}/photos/${photoId}`, { method: 'DELETE' }),
   adminBan: (id) => req(`/admin/users/${id}/ban`, { method: 'POST' }),
   adminUnban: (id) => req(`/admin/users/${id}/unban`, { method: 'POST' }),
 };
