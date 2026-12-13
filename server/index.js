@@ -122,6 +122,7 @@ setInterval(() => {
 }, 60_000).unref();
 
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30, message: 'Too many attempts — try again in a few minutes.' });
+const supportLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, message: 'Too many support requests. Please try again later.' });
 const writeLimiter = rateLimit({ windowMs: 60_000, max: 120 });
 
 // ---------- static assets ----------
@@ -383,6 +384,27 @@ app.get('/api/admin/reports', adminAuth, ah(async (req, res) => {
      ORDER BY r.resolved ASC, r.created_at DESC LIMIT 200`
   );
   res.json(rows.map((r) => ({ ...r, created_at: isoTime(r.created_at) })));
+}));
+
+app.get('/api/admin/support-requests', adminAuth, ah(async (req, res) => {
+  const rows = await db.all('SELECT * FROM support_requests ORDER BY CASE WHEN status = \'open\' THEN 0 ELSE 1 END, created_at DESC LIMIT 200');
+  res.json(rows.map((row) => ({ ...row, created_at: isoTime(row.created_at) })));
+}));
+
+app.post('/api/admin/support-requests/:id/resolve', adminAuth, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid request id' });
+  const result = await db.run("UPDATE support_requests SET status = 'resolved' WHERE id = ?", [id]);
+  if (!result.changes) return res.status(404).json({ error: 'Support request not found' });
+  res.json({ ok: true });
+}));
+
+app.delete('/api/admin/support-requests/:id', adminAuth, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid request id' });
+  const result = await db.run('DELETE FROM support_requests WHERE id = ?', [id]);
+  if (!result.changes) return res.status(404).json({ error: 'Support request not found' });
+  res.json({ ok: true });
 }));
 
 app.post('/api/admin/reports/:id/resolve', adminAuth, ah(async (req, res) => {
@@ -848,6 +870,21 @@ app.post('/api/report', auth, writeLimiter, ah(async (req, res) => {
   await db.run('INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?, ?, ?, ?)', [
     req.user.id, target, String(reason).slice(0, 100), String(details || '').slice(0, 1000),
   ]);
+  res.json({ ok: true });
+}));
+
+// Public contact route for privacy and account requests. Submissions are queued
+// for authenticated admins; do not ask users to include sensitive information.
+app.post('/api/support', supportLimiter, ah(async (req, res) => {
+  const body = req.body || {};
+  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 100) : '';
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const category = typeof body.category === 'string' ? body.category : '';
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address so we can respond' });
+  if (!['privacy', 'account', 'safety', 'other'].includes(category)) return res.status(400).json({ error: 'Choose a request type' });
+  if (message.length < 5 || message.length > 5000) return res.status(400).json({ error: 'Message must be between 5 and 5000 characters' });
+  await db.run('INSERT INTO support_requests (name, email, category, message) VALUES (?, ?, ?, ?)', [name, email, category, message]);
   res.json({ ok: true });
 }));
 

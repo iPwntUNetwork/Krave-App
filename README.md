@@ -78,14 +78,14 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 
 ## 🧪 Tests
 
-The full suite runs against **both engines**:
+Available automated checks are a database connectivity/schema smoke test and a server syntax check:
 
 ```bash
-cd server && npm run test:db          # connectivity smoke test
-node --check index.js                 # syntax
+cd server && npm run test:db
+node --check index.js
 ```
 
-Browser suite (Playwright): auth flow, discovery, swiping, chat, photo gallery, carousel, likes, block/report — verified on SQLite **and** PostgreSQL 19.
+There is currently no committed Playwright/browser suite. Signup, matching/chat, moderation, account deletion, PWA installation, and email delivery still need end-to-end checks before public launch.
 
 ---
 
@@ -125,7 +125,9 @@ Browser suite (Playwright): auth flow, discovery, swiping, chat, photo gallery, 
 | GET / POST | `/api/messages/:userId` | Matched conversation / send |
 | POST | `/api/auth/forgot`, `/api/auth/reset` | Password reset flow |
 | DELETE | `/api/me` | Delete account and associated data |
-| GET / POST | `/api/admin/reports` and moderation routes | Admin-only report review / ban controls |
+| POST | `/api/support` | Public, rate-limited privacy/support request form |
+| GET / POST / DELETE | `/api/admin/support-requests` | Admin-only inbox, resolve and delete requests |
+| GET / POST / DELETE | `/api/admin/reports` and moderation routes | Admin-only report review, photo moderation and ban controls |
 | POST | `/api/block`, `/api/report` | Safety |
 
 Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
