@@ -36,6 +36,5 @@ RUN chmod +x /usr/local/bin/krave-entrypoint \
     && chown -R postgres:postgres /data/postgres \
     && chown -R node:node /data/uploads
 
-VOLUME ["/data"]
 EXPOSE 3000
 ENTRYPOINT ["/usr/local/bin/krave-entrypoint"]

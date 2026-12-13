@@ -103,6 +103,9 @@ function signToken(user) {
 function extractToken(req) {
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ')) return h.slice(7);
+  // Some embedded development previews strip Authorization and cookies at the
+  // reverse proxy. Permit URL tokens only outside production for that fallback.
+  if (!IS_PROD && req.query.token) return String(req.query.token);
   const cookie = req.headers.cookie || '';
   const m = cookie.match(/(?:^|;\s*)krave_token=([^;]+)/);
   if (m) return decodeURIComponent(m[1]);
@@ -355,6 +358,13 @@ app.post('/api/admin/users/:id/unban', adminAuth, ah(async (req, res) => {
   await db.run('UPDATE users SET is_banned = 0 WHERE id = ?', [parseInt(req.params.id)]);
   res.json({ ok: true });
 }));
+
+app.get('/api/runtime-config', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
+  // only outside production and is enabled in the frontend from this flag.
+  res.json({ previewAuthFallback: !IS_PROD });
+});
 
 app.get('/api/health', ah(async (req, res) => {
   let dbOk = true;
@@ -771,7 +781,8 @@ app.post('/api/report', auth, writeLimiter, ah(async (req, res) => {
 
 // ---------- realtime ----------
 io.use(async (socket, next) => {
-  const token = socket.handshake.auth && socket.handshake.auth.token;
+  const token = (socket.handshake.auth && socket.handshake.auth.token) ||
+    (!IS_PROD && socket.handshake.query.token);
   if (!token) return next(new Error('No token'));
   try {
     socket.user = jwt.verify(token, JWT_SECRET);
