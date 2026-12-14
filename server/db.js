@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS users (
   show_me TEXT DEFAULT 'everyone',
   legal_accepted_at TEXT,
   last_active TEXT,
+  session_version INTEGER DEFAULT 1,
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -117,6 +118,7 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
   if (!cols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0');
   if (!cols.includes('is_banned')) db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0');
   if (!cols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+  if (!cols.includes('session_version')) db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 1');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
   const rcols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
   if (!rcols.includes('resolved')) db.exec('ALTER TABLE reports ADD COLUMN resolved INTEGER DEFAULT 0');
@@ -206,6 +208,7 @@ CREATE TABLE IF NOT EXISTS users (
   show_me TEXT DEFAULT 'everyone',
   legal_accepted_at TIMESTAMPTZ,
   last_active TIMESTAMPTZ,
+  session_version INTEGER DEFAULT 1,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -271,6 +274,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS legal_accepted_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER DEFAULT 1;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;
 `);

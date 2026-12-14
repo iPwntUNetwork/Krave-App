@@ -882,6 +882,13 @@ function SearchScreen({ me, onOpenProfile }) {
   }, []);
 
   const load = useCallback(async () => {
+    const term = debouncedQ.trim();
+    if (term.length < 2) {
+      setResults([]);
+      setError('');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -890,8 +897,8 @@ function SearchScreen({ me, onOpenProfile }) {
         maxAge: filters.maxAge,
         distance: filters.distance,
         sort: filters.sort,
+        q: term,
       };
-      if (debouncedQ) params.q = debouncedQ;
       if (filters.interests.length) params.interests = filters.interests.join(',');
       if (filters.online) params.online = '1';
       setResults(await api.search(params));
@@ -994,7 +1001,13 @@ function SearchScreen({ me, onOpenProfile }) {
 
       {error && <div className="error">{error}</div>}
 
-      {loading ? (
+      {debouncedQ.trim().length < 2 ? (
+        <div className="empty">
+          <div className="empty-emoji">🔍</div>
+          <h3>Find someone</h3>
+          <p>Type at least 2 characters — a name, suburb or interest.</p>
+        </div>
+      ) : loading ? (
         <div className="empty">Searching…</div>
       ) : !results.length ? (
         <div className="empty">
@@ -1323,7 +1336,12 @@ function ChatScreen({ userId, socket, onBack }) {
     const t = text.trim();
     if (!t) return;
     setText('');
-    socket?.emit('message:send', { toUserId: userId, text: t });
+    socket?.emit('message:send', { toUserId: userId, text: t }, (res) => {
+      if (res && res.error) {
+        setText(t);
+        alert(res.error);
+      }
+    });
     socket?.emit('typing', { toUserId: userId, isTyping: false });
   };
 
@@ -1710,8 +1728,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) { setBooting(false); return; }
+    // The session cookie may still be valid after a reload even though the
+    // in-memory token is gone, so always ask the server who we are.
     api.me()
       .then((m) => { setMe(m); loadMatches(); })
       .catch(() => setToken(null))
@@ -1748,6 +1766,7 @@ export default function App() {
   };
 
   const logout = () => {
+    api.logout().catch(() => {});
     setToken(null);
     setMe(null);
     setChatWith(null);

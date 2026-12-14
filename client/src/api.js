@@ -15,33 +15,21 @@ export function getPreviewAuthFallback() {
   return getRuntimeConfig().then((config) => config.previewAuthFallback === true);
 }
 
-// localStorage can be unavailable (sandboxed iframe preview, private mode).
-// Fall back to an in-memory store so login still works.
+// The session lives in an HttpOnly cookie set by the server. Keep a copy in
+// memory only for the current tab; never persist the token in JS-readable
+// storage where an XSS or extension could exfiltrate it.
 let memToken = null;
 
 export function getToken() {
-  try {
-    return localStorage.getItem('krave_token') || memToken;
-  } catch {
-    return memToken;
-  }
+  return memToken;
 }
 export function setToken(t) {
   memToken = t || null;
+  // Clear tokens written by older versions of the app.
   try {
-    if (t) localStorage.setItem('krave_token', t);
-    else localStorage.removeItem('krave_token');
+    localStorage.removeItem('krave_token');
   } catch {
-    /* storage blocked — in-memory fallback is in use */
-  }
-  // Also mirror the token into a cookie. Some preview proxies strip the
-  // Authorization header, but cookies pass through untouched.
-  try {
-    document.cookie = t
-      ? `krave_token=${encodeURIComponent(t)}; path=/; max-age=2592000; SameSite=Lax`
-      : 'krave_token=; path=/; max-age=0';
-  } catch {
-    /* cookies blocked too — in-memory fallback covers the session */
+    /* storage blocked */
   }
 }
 
@@ -90,6 +78,7 @@ export const api = {
   register: (body) => req('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
   googleAuth: (body) => req('/auth/google', { method: 'POST', body: JSON.stringify(body) }),
   login: (body) => req('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  logout: () => req('/logout', { method: 'POST' }),
   forgotPassword: (email) => req('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
   resetPassword: (token, password) => req('/auth/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
   me: () => req('/me'),

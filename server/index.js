@@ -68,7 +68,7 @@ app.use(helmet({
       fontSrc: ["'self'", 'https:', 'data:'],
       formAction: ["'self'"],
       frameAncestors: ["'self'"],
-      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+      imgSrc: ["'self'", 'data:', 'blob:'],
       objectSrc: ["'none'"],
       scriptSrc: ["'self'", 'https://accounts.google.com'],
       scriptSrcAttr: ["'none'"],
@@ -134,6 +134,13 @@ function rateLimit({ windowMs = 60_000, max = 60, key = (req) => req.ip, message
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30, message: 'Too many attempts — try again in a few minutes.' });
 const supportLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, message: 'Too many support requests. Please try again later.' });
 const writeLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+const messageLimiter = rateLimit({ windowMs: 60_000, max: 60, key: (req) => String((req.user && req.user.id) || req.ip), message: 'Too many messages — slow down.' });
+const reportLimiter = rateLimit({
+  windowMs: 24 * 60 * 60_000,
+  max: 5,
+  key: (req) => String((req.user && req.user.id) || req.ip),
+  message: 'You have submitted too many reports today. Contact support if this is urgent.',
+});
 const geocodeLimiter = rateLimit({ windowMs: 60_000, max: 30, message: 'Too many location lookups — try again in a minute.' });
 
 // ---------- static assets ----------
@@ -142,19 +149,50 @@ app.use('/uploads', express.static(uploadsDir, { maxAge: '30d', immutable: true 
 app.use(['/avatars', '/uploads'], (req, res) => res.sendStatus(404));
 
 // ---------- helpers ----------
+const SESSION_MAX_AGE = 7 * 24 * 60 * 60; // 7 days
+
 function signToken(user) {
-  return jwt.sign({ id: user.id, email: user.email }, JWT_SECRET, { expiresIn: '30d' });
+  return jwt.sign(
+    { id: user.id, email: user.email, sv: Number(user.session_version) || 0 },
+    JWT_SECRET,
+    { expiresIn: '7d' }
+  );
+}
+
+function authCookie(token, maxAge = SESSION_MAX_AGE) {
+  return `krave_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${IS_PROD ? '; Secure' : ''}`;
+}
+
+function setAuthCookie(res, token) {
+  res.append('Set-Cookie', authCookie(token));
+}
+
+function clearAuthCookie(res) {
+  res.append('Set-Cookie', authCookie('', 0));
+}
+
+// Only images we serve ourselves may be rendered. Accepting external URLs
+// would let a user track the IP address of everyone who views their profile.
+const MEDIA_URL_RE = /^\/(?:uploads|avatars)\/[A-Za-z0-9._-]+$/;
+
+function safeMediaUrl(value) {
+  const url = String(value || '').trim();
+  return MEDIA_URL_RE.test(url) ? url : '';
+}
+
+function tokenFromCookie(cookieHeader) {
+  const m = String(cookieHeader || '').match(/(?:^|;\s*)krave_token=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : null;
 }
 
 function extractToken(req) {
   const h = req.headers.authorization || '';
   if (h.startsWith('Bearer ')) return h.slice(7);
+  const cookie = tokenFromCookie(req.headers.cookie);
+  if (cookie) return cookie;
   // Some embedded development previews strip Authorization and cookies at the
   // reverse proxy. Permit URL tokens only outside production for that fallback.
   if (!IS_PROD && req.query.token) return String(req.query.token);
-  const cookie = req.headers.cookie || '';
-  const m = cookie.match(/(?:^|;\s*)krave_token=([^;]+)/);
-  if (m) return decodeURIComponent(m[1]);
   return null;
 }
 
@@ -163,8 +201,11 @@ async function auth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Not logged in' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
-    const me = await db.get('SELECT id, age, is_banned FROM users WHERE id = ?', [req.user.id]).catch(() => null);
+    const me = await db.get('SELECT id, age, is_banned, session_version FROM users WHERE id = ?', [req.user.id]).catch(() => null);
     if (!me) return res.status(401).json({ error: 'Account not found' });
+    if ((Number(me.session_version) || 0) !== (Number(req.user.sv) || 0)) {
+      return res.status(401).json({ error: 'Invalid session' });
+    }
     if (!Number.isInteger(Number(me.age)) || Number(me.age) < 18) return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
     if (me.is_banned) return res.status(403).json({ error: 'This account has been suspended. Contact support if you think this is a mistake.' });
     db.run("UPDATE users SET last_active = datetime('now') WHERE id = ?", [req.user.id]).catch(() => {});
@@ -181,6 +222,9 @@ async function adminAuth(req, res, next) {
     const payload = jwt.verify(token, JWT_SECRET);
     const me = await db.get('SELECT * FROM users WHERE id = ?', [payload.id]);
     if (!me || !isAdminUser(me)) return res.status(403).json({ error: 'Admin access required' });
+    if ((Number(me.session_version) || 0) !== (Number(payload.sv) || 0)) {
+      return res.status(401).json({ error: 'Invalid session' });
+    }
     req.user = payload;
     req.adminUser = me;
     next();
@@ -199,16 +243,21 @@ function isoTime(v) {
   return String(v).replace(' ', 'T') + 'Z';
 }
 
-async function publicUser(u) {
+async function publicUser(u, opts = {}) {
   if (!u) return null;
   let interests = [];
   try { interests = JSON.parse(u.interests || '[]'); } catch { interests = []; }
-  const photos = (await db.all('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id', [u.id])).map((r) => r.url);
-  const gallery = u.avatar_url && !photos.includes(u.avatar_url)
-    ? [u.avatar_url, ...photos]
-    : (photos.length ? photos : (u.avatar_url ? [u.avatar_url] : []));
+  const photos = (await db.all('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id', [u.id]))
+    .map((r) => safeMediaUrl(r.url))
+    .filter(Boolean);
+  const avatar = safeMediaUrl(u.avatar_url);
+  const gallery = avatar && !photos.includes(avatar)
+    ? [avatar, ...photos]
+    : (photos.length ? photos : (avatar ? [avatar] : []));
   const lastActiveMs = u.last_active ? new Date(isoTime(u.last_active)).getTime() : 0;
-  return {
+  const isSelf = opts.self === true;
+  const showPresence = isSelf || opts.isMatch === true;
+  const out = {
     id: u.id,
     name: u.name,
     age: u.age,
@@ -216,12 +265,23 @@ async function publicUser(u) {
     bio: u.bio,
     interests,
     city: u.city,
-    avatar_url: u.avatar_url || gallery[0] || '',
+    avatar_url: avatar || gallery[0] || '',
     photos: gallery,
-    show_me: u.show_me || 'everyone',
-    last_active: isoTime(u.last_active),
-    online: lastActiveMs > 0 && Date.now() - lastActiveMs < 2 * 60 * 1000,
+    online: showPresence && lastActiveMs > 0 && Date.now() - lastActiveMs < 2 * 60 * 1000,
   };
+  // Presence and the viewer's own "show me" preference are not public data.
+  if (showPresence) out.last_active = isoTime(u.last_active);
+  if (isSelf) out.show_me = u.show_me || 'everyone';
+  return out;
+}
+
+function lastActiveMsOf(u) {
+  return u && u.last_active ? new Date(isoTime(u.last_active)).getTime() : 0;
+}
+
+function isRecentlyActive(u) {
+  const ms = lastActiveMsOf(u);
+  return ms > 0 && Date.now() - ms < 2 * 60 * 1000;
 }
 
 function haversineKm(lat1, lon1, lat2, lon2) {
@@ -255,6 +315,18 @@ function isAdminUser(userRow) {
   if (userRow.is_admin) return true;
   const admins = (process.env.ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   return admins.includes(String(userRow.email || '').toLowerCase());
+}
+
+// "Show me" is a mutual preference: people only appear to viewers whose gender
+// they are interested in, and viewers only see the gender they asked for.
+function showMeAllows(showMe, gender) {
+  const pref = showMe || 'everyone';
+  if (pref === 'everyone') return true;
+  const g = String(gender || '').toLowerCase();
+  if (pref === 'women') return g === 'female';
+  if (pref === 'men') return g === 'male';
+  if (pref === 'nonbinary') return g === 'non-binary' || g === 'nonbinary';
+  return true;
 }
 
 async function sendResetEmail(toEmail, resetUrl) {
@@ -397,7 +469,7 @@ async function resolveLocation({ lat, lng, city }) {
 
 // ---------- auth routes ----------
 app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
-  const { email, password, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, termsAccepted } = req.body || {};
+  const { email, password, name, age, gender, bio, interests, lat, lng, city, show_me, termsAccepted } = req.body || {};
   if (!email || !password || !name) return res.status(400).json({ error: 'Email, password and name are required' });
   if (termsAccepted !== true) return res.status(400).json({ error: 'You must confirm you are 18+ and accept the Terms and Privacy Policy' });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
@@ -412,8 +484,8 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
   if (loc.error) return res.status(400).json({ error: loc.error });
 
   const info = await db.run(
-    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, legal_accepted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, legal_accepted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
     [
       email.toLowerCase(),
       bcrypt.hashSync(password, 10),
@@ -425,12 +497,13 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
       loc.lat,
       loc.lng,
       loc.city,
-      avatar_url || '',
       ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
     ]
   );
   const user = await db.get('SELECT * FROM users WHERE id = ?', [info.lastInsertRowid]);
-  res.json({ token: signToken(user), user: await publicUser(user) });
+  const token = signToken(user);
+  setAuthCookie(res, token);
+  res.json({ token, user: await publicUser(user, { self: true }) });
 }));
 
 app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
@@ -443,7 +516,9 @@ app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
   if (!Number.isInteger(Number(user.age)) || Number(user.age) < 18) {
     return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
   }
-  res.json({ token: signToken(user), user: await publicUser(user) });
+  const token = signToken(user);
+  setAuthCookie(res, token);
+  res.json({ token, user: await publicUser(user, { self: true }) });
 }));
 
 // ---------- Google sign-in / signup ----------
@@ -484,7 +559,9 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
     if (!Number.isInteger(Number(user.age)) || Number(user.age) < 18) {
       return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
     }
-    return res.json({ token: signToken(user), user: await publicUser(user) });
+    const token = signToken(user);
+    setAuthCookie(res, token);
+    return res.json({ token, user: await publicUser(user, { self: true }) });
   }
 
   // New account: the client must collect the 18+ profile details before we create it.
@@ -506,8 +583,8 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
   if (loc.error) return res.status(400).json({ error: loc.error });
 
   const info = await db.run(
-    `INSERT INTO users (email, password_hash, google_sub, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, legal_accepted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    `INSERT INTO users (email, password_hash, google_sub, name, age, gender, bio, interests, lat, lng, city, show_me, legal_accepted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
     [
       email,
       bcrypt.hashSync(require('crypto').randomBytes(32).toString('hex'), 10),
@@ -520,12 +597,13 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
       loc.lat,
       loc.lng,
       loc.city,
-      profile.picture || '',
       ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
     ]
   );
   const created = await db.get('SELECT * FROM users WHERE id = ?', [info.lastInsertRowid]);
-  res.json({ token: signToken(created), user: await publicUser(created) });
+  const token = signToken(created);
+  setAuthCookie(res, token);
+  res.json({ token, user: await publicUser(created, { self: true }) });
 }));
 
 // ---------- password reset ----------
@@ -559,10 +637,15 @@ app.post('/api/auth/reset', authLimiter, ah(async (req, res) => {
   if (!row) return res.status(400).json({ error: 'This reset link is invalid or has been used' });
   const exp = new Date(row.expires_at).getTime();
   if (Number.isFinite(exp) && exp < Date.now()) return res.status(400).json({ error: 'This reset link has expired — request a new one' });
-  await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [bcrypt.hashSync(password, 10), row.user_id]);
+  await db.run('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?', [bcrypt.hashSync(password, 10), row.user_id]);
   await db.run('UPDATE password_resets SET used = 1 WHERE id = ?', [row.id]);
   res.json({ ok: true });
 }));
+
+app.post('/api/logout', (req, res) => {
+  clearAuthCookie(res);
+  res.json({ ok: true });
+});
 
 // ---------- account deletion ----------
 app.delete('/api/me', auth, ah(async (req, res) => {
@@ -687,7 +770,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
   );
   const swipes = await swipeQuota(me.id);
   res.json({
-    ...(await publicUser(me)),
+    ...(await publicUser(me, { self: true })),
     email: me.email,
     lat: me.lat,
     lng: me.lng,
@@ -700,7 +783,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
-  const { name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me } = req.body || {};
+  const { name, age, gender, bio, interests, lat, lng, city, show_me } = req.body || {};
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
 
@@ -741,19 +824,26 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
       nextLat,
       nextLng,
       nextCity,
-      avatar_url ?? me.avatar_url,
+      safeMediaUrl(me.avatar_url),
       show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : (me.show_me || 'everyone'),
       me.id,
     ]
   );
   const updated = await db.get('SELECT * FROM users WHERE id = ?', [me.id]);
-  res.json(await publicUser(updated));
+  res.json(await publicUser(updated, { self: true }));
 }));
 
 app.get('/api/users/:id', auth, ah(async (req, res) => {
-  const u = await db.get('SELECT * FROM users WHERE id = ?', [parseInt(req.params.id)]);
+  const id = parseInt(req.params.id);
+  if (!Number.isInteger(id)) return res.status(404).json({ error: 'User not found' });
+  const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
   if (!u) return res.status(404).json({ error: 'User not found' });
-  res.json(await publicUser(u));
+  const self = id === req.user.id;
+  // Profiles are only directly addressable by their owner or an existing match.
+  if (!self && !(await isMatch(req.user.id, id))) return res.status(404).json({ error: 'User not found' });
+  const blocked = await blockedIds(req.user.id);
+  if (blocked.has(id)) return res.status(404).json({ error: 'User not found' });
+  res.json(await publicUser(u, { self, isMatch: !self }));
 }));
 
 // ---------- location lookup (free-text city + GPS) ----------
@@ -822,7 +912,7 @@ app.get('/api/discover', auth, ah(async (req, res) => {
     });
   }
   result.sort((a, b) => (a.distance_km ?? 99999) - (b.distance_km ?? 99999));
-  res.json(result.filter((u) => u.distance_km == null || u.distance_km <= maxDistance));
+  res.json(result.filter((u) => u.distance_km == null || u.distance_km <= maxDistance).slice(0, 100));
 }));
 
 async function swipeQuota(userId) {
@@ -889,9 +979,9 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   }
   if (matched) {
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
-    io.to(`user:${target.id}`).emit('match:new', await publicUser(me));
+    io.to(`user:${target.id}`).emit('match:new', await publicUser(me, { isMatch: true }));
   }
-  res.json({ matched, match: matched ? await publicUser(target) : null, swipes: await swipeQuota(req.user.id) });
+  res.json({ matched, match: matched ? await publicUser(target, { isMatch: true }) : null, swipes: await swipeQuota(req.user.id) });
 }));
 
 // ---------- matches ----------
@@ -921,7 +1011,7 @@ app.get('/api/matches', auth, ah(async (req, res) => {
       [u.id, req.user.id]
     );
     out.push({
-      ...(await publicUser(u)),
+      ...(await publicUser(u, { isMatch: true })),
       last_message: last
         ? { text: last.text, created_at: isoTime(last.created_at), from_me: last.sender_id === req.user.id }
         : null,
@@ -947,12 +1037,12 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
     [req.user.id, otherId, otherId, req.user.id]
   );
   res.json({
-    user: await publicUser(other),
+    user: await publicUser(other, { isMatch: true }),
     messages: messages.map((m) => ({ ...m, created_at: isoTime(m.created_at) })),
   });
 }));
 
-app.post('/api/messages/:userId', auth, writeLimiter, ah(async (req, res) => {
+app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (req, res) => {
   const otherId = parseInt(req.params.userId);
   const text = ((req.body && req.body.text) || '').trim();
   if (!text) return res.status(400).json({ error: 'Message cannot be empty' });
@@ -972,8 +1062,17 @@ const MAX_PHOTOS = parseInt(process.env.MAX_PHOTOS || '6', 10);
 function saveDataUrlPhoto(userId, dataUrl) {
   const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
   if (!m) throw new Error('Send a JPEG, PNG or WebP image');
+  if (m[2].length > 8 * 1024 * 1024) {
+    const err = new Error('Image too large (max ~6MB)');
+    err.status = 413;
+    throw err;
+  }
   const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > 6 * 1024 * 1024) throw new Error('Image too large (max ~6MB)');
+  if (buf.length > 6 * 1024 * 1024) {
+    const err = new Error('Image too large (max ~6MB)');
+    err.status = 413;
+    throw err;
+  }
   const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
   const isPng = buf[0] === 0x89 && buf[1] === 0x50;
   const isWebp = buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
@@ -998,9 +1097,9 @@ app.post('/api/me/photos', auth, writeLimiter, ah(async (req, res) => {
     await db.run('INSERT INTO photos (user_id, url, position) VALUES (?, ?, ?)', [req.user.id, url, count]);
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     if (!me.avatar_url) await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [url, req.user.id]);
-    res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id])));
+    res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]), { self: true }));
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    res.status(e.status || 400).json({ error: e.message });
   }
 }));
 
@@ -1015,7 +1114,7 @@ app.delete('/api/me/photos', auth, writeLimiter, ah(async (req, res) => {
     const next = await db.get('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id LIMIT 1', [req.user.id]);
     await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [next ? next.url : '', req.user.id]);
   }
-  res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id])));
+  res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]), { self: true }));
 }));
 
 app.put('/api/me/photos', auth, writeLimiter, ah(async (req, res) => {
@@ -1029,7 +1128,7 @@ app.put('/api/me/photos', auth, writeLimiter, ah(async (req, res) => {
   }
   const first = order.find((u) => mine.has(u));
   if (first) await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [first, req.user.id]);
-  res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id])));
+  res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]), { self: true }));
 }));
 
 // legacy single-photo replace (kept for older clients)
@@ -1042,19 +1141,22 @@ app.post('/api/me/photo', auth, writeLimiter, ah(async (req, res) => {
     await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [url, req.user.id]);
     if (me.avatar_url && me.avatar_url.startsWith('/uploads/') && me.avatar_url !== url) deletePhotoFile(me.avatar_url);
     await db.run('DELETE FROM photos WHERE user_id = ? AND url != ?', [req.user.id, url]);
-    res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id])));
+    res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]), { self: true }));
   } catch (e) {
-    res.status(400).json({ error: e.message });
+    res.status(e.status || 400).json({ error: e.message });
   }
 }));
 
-// ---------- user search (browse) ----------
+// ---------- user search (lookup, not a directory dump) ----------
 // GET /api/search?q=&minAge=&maxAge=&distance=&interests=a,b&sort=distance|active|new&online=1
 app.get('/api/search', auth, ah(async (req, res) => {
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
 
   const q = (req.query.q || '').trim().toLowerCase();
+  if (q.length < 2) return res.status(400).json({ error: 'Type at least 2 characters to search' });
+  if (q.length > 120) return res.status(400).json({ error: 'Search term is too long' });
+
   const minAge = parseInt(req.query.minAge) || 18;
   const maxAge = parseInt(req.query.maxAge) || 99;
   const maxDistance = parseFloat(req.query.distance) || 100;
@@ -1064,10 +1166,9 @@ app.get('/api/search', auth, ah(async (req, res) => {
     .filter(Boolean);
   const sort = req.query.sort || 'distance';
   const onlineOnly = req.query.online === '1';
+  const limit = Math.min(20, Math.max(1, parseInt(req.query.limit) || 20));
 
-  // Search is a browsable directory: show everyone except people
-  // you've blocked or who blocked you. Swipe history is surfaced, not filtered,
-  // so you can always look someone up again.
+  // Apply the same visibility rules as discovery, in both directions.
   const blocked = await blockedIds(me.id);
   const myActions = new Map(
     (await db.all('SELECT to_user, type FROM likes WHERE from_user = ?', [me.id])).map((r) => [r.to_user, r.type])
@@ -1077,6 +1178,8 @@ app.get('/api/search', auth, ah(async (req, res) => {
   const results = [];
   for (const u of all) {
     if (blocked.has(u.id)) continue;
+    if (!showMeAllows(me.show_me, u.gender)) continue;
+    if (!showMeAllows(u.show_me, me.gender)) continue;
     if (u.age != null && (u.age < minAge || u.age > maxAge)) continue;
 
     let interests = [];
@@ -1088,16 +1191,15 @@ app.get('/api/search', auth, ah(async (req, res) => {
     if (distance != null && distance > maxDistance) continue;
 
     // text query matches name, bio, city, or interests
-    if (q) {
-      const hay = [u.name, u.bio, u.city, ...interests].join(' ').toLowerCase();
-      if (!hay.includes(q)) continue;
-    }
+    const hay = [u.name, u.bio, u.city, ...interests].join(' ').toLowerCase();
+    if (!hay.includes(q)) continue;
     // interest filter: any of the requested interests must appear
     if (wanted.length && !wanted.some((w) => lower.includes(w))) continue;
 
-    const prof = await publicUser(u);
-    if (onlineOnly && !prof.online) continue;
+    const activeMs = lastActiveMsOf(u);
+    if (onlineOnly && !(activeMs > 0 && Date.now() - activeMs < 2 * 60 * 1000)) continue;
 
+    const prof = await publicUser(u);
     results.push({
       ...prof,
       interests,
@@ -1106,16 +1208,15 @@ app.get('/api/search', auth, ah(async (req, res) => {
       shared_interests: wanted.length
         ? interests.filter((i) => wanted.includes(String(i).toLowerCase()))
         : [],
+      _activeMs: activeMs,
     });
   }
 
-  const onlineRank = (u) => (u.online ? 0 : 1);
-  const activeRank = (u) => (u.last_active ? -new Date(u.last_active).getTime() : 0);
-  if (sort === 'active') results.sort((a, b) => onlineRank(a) - onlineRank(b) || activeRank(a) - activeRank(b));
+  if (sort === 'active') results.sort((a, b) => b._activeMs - a._activeMs);
   else if (sort === 'new') results.sort((a, b) => b.id - a.id);
   else results.sort((a, b) => (a.distance_km ?? 99999) - (b.distance_km ?? 99999));
 
-  res.json(results.slice(0, 100));
+  res.json(results.slice(0, limit).map(({ _activeMs, ...r }) => r));
 }));
 
 // GET /api/interests — popular interests for the filter chips
@@ -1176,10 +1277,19 @@ app.post('/api/block', auth, writeLimiter, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-app.post('/api/report', auth, writeLimiter, ah(async (req, res) => {
+app.post('/api/report', auth, reportLimiter, writeLimiter, ah(async (req, res) => {
   const { userId, reason, details } = req.body || {};
   const target = parseInt(userId);
-  if (!target || !reason) return res.status(400).json({ error: 'A reason is required' });
+  if (!Number.isInteger(target)) return res.status(400).json({ error: 'A valid user is required' });
+  if (!reason) return res.status(400).json({ error: 'A reason is required' });
+  if (target === req.user.id) return res.status(400).json({ error: 'You cannot report yourself' });
+  const exists = await db.get('SELECT id FROM users WHERE id = ?', [target]);
+  if (!exists) return res.status(404).json({ error: 'User not found' });
+  const duplicate = await db.get(
+    "SELECT id FROM reports WHERE reporter_id = ? AND reported_id = ? AND created_at > datetime('now', '-24 hours')",
+    [req.user.id, target]
+  );
+  if (duplicate) return res.json({ ok: true, duplicate: true });
   await db.run('INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?, ?, ?, ?)', [
     req.user.id, target, String(reason).slice(0, 100), String(details || '').slice(0, 1000),
   ]);
@@ -1196,7 +1306,14 @@ app.post('/api/support', supportLimiter, ah(async (req, res) => {
   const message = typeof body.message === 'string' ? body.message.trim() : '';
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Enter a valid email address so we can respond' });
   if (!['privacy', 'account', 'safety', 'other'].includes(category)) return res.status(400).json({ error: 'Choose a request type' });
-  if (message.length < 5 || message.length > 5000) return res.status(400).json({ error: 'Message must be between 5 and 5000 characters' });
+  if (message.length < 5 || message.length > 2000) return res.status(400).json({ error: 'Message must be between 5 and 2000 characters' });
+  const recent = await db.get(
+    "SELECT COUNT(*) AS c FROM support_requests WHERE email = ? AND created_at > datetime('now', '-1 hour')",
+    [email]
+  );
+  if (Number(recent && recent.c) >= 3) {
+    return res.status(429).json({ error: 'Too many support requests from this address. Please try again later.' });
+  }
   await db.run('INSERT INTO support_requests (name, email, category, message) VALUES (?, ?, ?, ?)', [name, email, category, message]);
   res.json({ ok: true });
 }));
@@ -1204,13 +1321,17 @@ app.post('/api/support', supportLimiter, ah(async (req, res) => {
 // ---------- realtime ----------
 io.use(async (socket, next) => {
   const token = (socket.handshake.auth && socket.handshake.auth.token) ||
-    (!IS_PROD && socket.handshake.query.token);
+    (!IS_PROD && socket.handshake.query.token) ||
+    tokenFromCookie(socket.handshake.headers && socket.handshake.headers.cookie);
   if (!token) return next(new Error('No token'));
   try {
     socket.user = jwt.verify(token, JWT_SECRET);
-    const account = await db.get('SELECT id, age, is_banned FROM users WHERE id = ?', [socket.user.id]);
+    const account = await db.get('SELECT id, age, is_banned, session_version FROM users WHERE id = ?', [socket.user.id]);
     if (!account || account.is_banned || !Number.isInteger(Number(account.age)) || Number(account.age) < 18) {
       return next(new Error('Account unavailable'));
+    }
+    if ((Number(account.session_version) || 0) !== (Number(socket.user.sv) || 0)) {
+      return next(new Error('Invalid session'));
     }
     next();
   } catch {
@@ -1219,6 +1340,22 @@ io.use(async (socket, next) => {
 });
 
 const onlineUsers = new Map(); // userId -> connection count
+const messageBuckets = new Map(); // userId -> recent send timestamps
+
+// 10 messages per 10 seconds and 100 per hour, per account.
+function messageAllowed(userId) {
+  const now = Date.now();
+  const b = messageBuckets.get(userId) || { times: [] };
+  b.times = b.times.filter((t) => now - t < 60 * 60 * 1000);
+  const burst = b.times.filter((t) => now - t < 10 * 1000).length;
+  if (burst >= 10 || b.times.length >= 100) {
+    messageBuckets.set(userId, b);
+    return false;
+  }
+  b.times.push(now);
+  messageBuckets.set(userId, b);
+  return true;
+}
 
 async function matchIdsOf(userId) {
   const rows = await db.all(
@@ -1252,25 +1389,32 @@ io.on('connection', async (socket) => {
     }
   });
 
-  socket.on('message:send', async ({ toUserId, text } = {}) => {
+  socket.on('message:send', async ({ toUserId, text } = {}, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
     const t = (text || '').trim();
-    if (!t || !toUserId || t.length > 2000) return;
+    if (!t || !toUserId || t.length > 2000) return reply({ error: 'Invalid message' });
+    if (!messageAllowed(socket.user.id)) return reply({ error: 'Too many messages — slow down and try again shortly.' });
     try {
       const targetId = parseInt(toUserId, 10);
-      if ((await blockedIds(socket.user.id)).has(targetId)) return;
-      if (!(await isMatch(socket.user.id, targetId))) return;
-      const info = await db.run('INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)', [socket.user.id, parseInt(toUserId), t]);
+      if ((await blockedIds(socket.user.id)).has(targetId)) return reply({ error: 'You cannot message this person' });
+      if (!(await isMatch(socket.user.id, targetId))) return reply({ error: 'You can only message people you have matched with' });
+      const info = await db.run('INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)', [socket.user.id, targetId, t]);
       const msg = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
       const payload = { ...msg, created_at: isoTime(msg.created_at) };
-      io.to(`user:${toUserId}`).emit('message:new', { ...payload, conversationWith: socket.user.id });
-      socket.emit('message:new', { ...payload, conversationWith: parseInt(toUserId) });
+      io.to(`user:${targetId}`).emit('message:new', { ...payload, conversationWith: socket.user.id });
+      socket.emit('message:new', { ...payload, conversationWith: targetId });
+      reply({ ok: true });
     } catch (e) {
       console.error('socket message failed:', e.message);
+      reply({ error: 'Message could not be sent' });
     }
   });
 
   socket.on('typing', async ({ toUserId, isTyping } = {}) => {
     if (!toUserId) return;
+    const now = Date.now();
+    if (now - (socket.lastTypingAt || 0) < 800) return;
+    socket.lastTypingAt = now;
     try {
       const targetId = parseInt(toUserId, 10);
       if ((await blockedIds(socket.user.id)).has(targetId)) return;
@@ -1278,6 +1422,11 @@ io.on('connection', async (socket) => {
     } catch { return; }
     io.to(`user:${toUserId}`).emit('typing', { fromUserId: socket.user.id, isTyping: !!isTyping });
   });
+});
+
+// Any unmatched /api path returns a fast JSON 404 instead of hanging.
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Not found' });
 });
 
 // ---------- serve frontend ----------
@@ -1299,8 +1448,14 @@ if (fs.existsSync(distPath)) {
 
 // error handler
 app.use((err, req, res, next) => {
-  console.error('Unhandled route error:', err);
   if (res.headersSent) return next(err);
+  if (err && (err.type === 'entity.too.large' || err.status === 413)) {
+    return res.status(413).json({ error: 'That upload is too large' });
+  }
+  if (err && (err.type === 'entity.parse.failed' || err.status === 400)) {
+    return res.status(400).json({ error: 'Invalid request body' });
+  }
+  console.error('Unhandled route error:', err);
   res.status(500).json({ error: 'Something went wrong on our side' });
 });
 

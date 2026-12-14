@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><script data-tmly-media-guard="1">(function(){"use strict";
+var T=window.__tmly||(window.__tmly=(function(){
+var o={},n=String(window.name||"");
+if(n.slice(0,5)==="tmly:"){n.slice(5).split("&").forEach(function(kv){
+var i=kv.indexOf("=");if(i>0){o[kv.slice(0,i)]=kv.slice(i+1)}})}
+return o})());
+if(T.presentation!=="preview"){return}
+var K="tmly:media-muted:"+String(location.pathname).replace(/[^/]*$/,"");
+var muted=false;try{muted=localStorage.getItem(K)==="1"}catch(e){}
+var gestured=false;
+["pointerdown","mousedown","keydown","touchstart"].forEach(function(t){
+document.addEventListener(t,function(){gestured=true},{capture:true,passive:true})});
+function remember(m){muted=m;try{m?localStorage.setItem(K,"1"):localStorage.removeItem(K)}catch(e){}}
+function announcePaused(el){try{el.dispatchEvent(new Event("pause"))}catch(e){}}
+function harden(el){
+el.autoplay=false;el.removeAttribute("autoplay");
+if(el.getAttribute("preload")==="auto"){el.setAttribute("preload","none")}
+if(muted){el.muted=true}
+if(!gestured&&!el.paused){try{el.pause()}catch(e){}}}
+var play=HTMLMediaElement.prototype.play;
+HTMLMediaElement.prototype.play=function(){
+if(!gestured){announcePaused(this);
+return Promise.reject(new DOMException("Artifact audio needs a user gesture","NotAllowedError"))}
+if(muted){remember(false);this.muted=false}
+return play.apply(this,arguments)};
+var acProtos=[];
+function guardAC(n){
+var N=window[n];if(!N||!N.prototype){return}
+if(acProtos.indexOf(N.prototype)<0){acProtos.push(N.prototype);
+var res=N.prototype.resume;
+if(typeof res==="function"){N.prototype.resume=function(){
+if(!gestured){return Promise.reject(new DOMException("Artifact audio needs a user gesture","NotAllowedError"))}
+if(muted){remember(false)}
+return res.apply(this,arguments)}}}
+var W=function(o){var c=arguments.length?new N(o):new N();
+if(!gestured){try{c.suspend()}catch(e){}}return c};
+W.prototype=N.prototype;try{window[n]=W}catch(e){}}
+guardAC("AudioContext");guardAC("webkitAudioContext");
+document.addEventListener("play",function(e){
+var el=e.target;if(el instanceof HTMLMediaElement&&!gestured){try{el.pause()}catch(err){}}},true);
+document.addEventListener("pause",function(e){
+if(e.target instanceof HTMLMediaElement&&gestured){remember(true)}},true);
+document.addEventListener("volumechange",function(e){
+var el=e.target;if(el instanceof HTMLMediaElement&&gestured){remember(el.muted||el.volume===0)}},true);
+function sweep(n){if(n&&n.querySelectorAll){var l=n.querySelectorAll("audio,video");
+for(var i=0;i<l.length;i++){harden(l[i])}}}
+new MutationObserver(function(rs){for(var i=0;i<rs.length;i++){var a=rs[i].addedNodes;
+for(var j=0;j<a.length;j++){var n=a[j];
+if(n instanceof HTMLMediaElement){harden(n)}else{sweep(n)}}}})
+.observe(document.documentElement,{childList:true,subtree:true});
+document.addEventListener("DOMContentLoaded",function(){sweep(document)});
+sweep(document)})();</script>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>KRAVE — Pre-Beta Security Assessment</title>
+<style>
+:root{
+  --bg:#0a0a0c; --bg2:#111117; --card:#15151d; --line:#26262f;
+  --txt:#e9e9ef; --dim:#9a9aa8; --dimmer:#6d6d7d;
+  --crit:#ff3b52; --high:#ff8a3d; --med:#ffc93d; --low:#4db8ff; --ok:#3ddc84;
+  --accent:#ff2e63;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--txt);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;line-height:1.6;-webkit-font-smoothing:antialiased}
+.wrap{max-width:1080px;margin:0 auto;padding:0 28px}
+a{color:var(--low);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* HERO */
+header{padding:64px 0 40px;border-bottom:1px solid var(--line);background:radial-gradient(1100px 420px at 15% -10%,rgba(255,46,99,.16),transparent 60%),linear-gradient(180deg,#0c0c11,#0a0a0c)}
+.brand{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.22em;font-size:13px;color:var(--accent);text-transform:uppercase;margin-bottom:26px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--accent);box-shadow:0 0 14px var(--accent)}
+h1{font-size:clamp(30px,5vw,50px);line-height:1.1;font-weight:800;letter-spacing:-.03em;margin-bottom:16px}
+h1 span{color:var(--accent)}
+.sub{color:var(--dim);font-size:17px;max-width:720px}
+.meta{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
+.chip{font-size:12px;padding:6px 12px;border-radius:999px;border:1px solid var(--line);background:var(--bg2);color:var(--dim);letter-spacing:.02em}
+.chip b{color:var(--txt);font-weight:600}
+
+/* VERDICT */
+.verdict{margin:36px 0 0;padding:26px 28px;border-radius:16px;border:1px solid rgba(255,59,82,.35);background:linear-gradient(135deg,rgba(255,59,82,.10),rgba(255,59,82,.02));position:relative;overflow:hidden}
+.verdict::before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--crit)}
+.verdict h2{font-size:15px;text-transform:uppercase;letter-spacing:.14em;color:var(--crit);margin-bottom:10px;font-weight:700}
+.verdict p{color:#f0d7db;font-size:16px}
+.verdict strong{color:#fff}
+
+/* SCOREBOARD */
+.grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:34px 0}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.stat .n{font-size:32px;font-weight:800;letter-spacing:-.02em;line-height:1}
+.stat .l{font-size:11.5px;text-transform:uppercase;letter-spacing:.12em;color:var(--dimmer);margin-top:8px}
+.stat.crit .n{color:var(--crit)} .stat.high .n{color:var(--high)}
+.stat.med .n{color:var(--med)} .stat.ok .n{color:var(--ok)}
+
+section{padding:44px 0;border-bottom:1px solid var(--line)}
+h2.sec{font-size:12px;text-transform:uppercase;letter-spacing:.2em;color:var(--dimmer);margin-bottom:8px;font-weight:700}
+h3.sec{font-size:26px;letter-spacing:-.02em;margin-bottom:22px;font-weight:750}
+
+/* FINDING */
+.finding{border:1px solid var(--line);border-radius:16px;background:var(--card);margin-bottom:18px;overflow:hidden}
+.fhead{display:flex;gap:14px;align-items:flex-start;padding:20px 22px;cursor:pointer;user-select:none}
+.fhead:hover{background:#191922}
+.fid{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--dimmer);padding-top:4px;min-width:44px}
+.ftitle{flex:1}
+.ftitle h4{font-size:17.5px;font-weight:700;letter-spacing:-.01em;line-height:1.35}
+.ftitle .tag{display:inline-block;font-size:10.5px;text-transform:uppercase;letter-spacing:.1em;padding:2px 8px;border-radius:5px;margin-left:8px;vertical-align:2px;font-weight:700}
+.tag.blocker{background:rgba(255,59,82,.16);color:var(--crit);border:1px solid rgba(255,59,82,.3)}
+.tag.hard{background:rgba(77,184,255,.13);color:var(--low);border:1px solid rgba(77,184,255,.28)}
+.sev{font-size:11.5px;font-weight:800;letter-spacing:.08em;padding:6px 11px;border-radius:8px;white-space:nowrap}
+.sev.CRITICAL{background:rgba(255,59,82,.15);color:var(--crit);border:1px solid rgba(255,59,82,.4)}
+.sev.HIGH{background:rgba(255,138,61,.14);color:var(--high);border:1px solid rgba(255,138,61,.38)}
+.sev.MEDIUM{background:rgba(255,201,61,.12);color:var(--med);border:1px solid rgba(255,201,61,.34)}
+.sev.LOW{background:rgba(77,184,255,.1);color:var(--low);border:1px solid rgba(77,184,255,.3)}
+.sev.INFO{background:rgba(109,109,125,.15);color:var(--dimmer);border:1px solid var(--line)}
+.fbody{padding:0 22px 22px 80px;display:none}
+.finding.open .fbody{display:block}
+.finding.open{border-color:#33333f}
+.cvss{font-family:ui-monospace,Menlo,monospace;font-size:12.5px;color:var(--dim);background:var(--bg);border:1px solid var(--line);padding:8px 12px;border-radius:8px;display:inline-block;margin-bottom:16px}
+.fbody h5{font-size:11.5px;text-transform:uppercase;letter-spacing:.14em;color:var(--dimmer);margin:18px 0 7px;font-weight:700}
+.fbody p{color:#c8c8d4;font-size:14.5px;margin-bottom:6px}
+.fbody ul{margin-left:18px;color:#c8c8d4;font-size:14.5px}
+.fbody li{margin-bottom:5px}
+pre{background:#07070a;border:1px solid var(--line);border-radius:9px;padding:13px 15px;overflow-x:auto;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;color:#b9e6c3;line-height:1.55;margin:8px 0}
+pre .c{color:var(--dimmer)}
+pre .r{color:#ff9aa8}
+code.i{background:#1c1c25;padding:1.5px 6px;border-radius:5px;font-family:ui-monospace,Menlo,monospace;font-size:12.8px;color:#ffd7e0}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:13.5px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dimmer);font-size:11px;text-transform:uppercase;letter-spacing:.1em;font-weight:700}
+td{color:#c8c8d4}
+td code{font-family:ui-monospace,Menlo,monospace;font-size:12px;color:#ffd7e0}
+
+/* checklist */
+.check{display:flex;gap:12px;padding:11px 0;border-bottom:1px solid var(--line);font-size:14.5px}
+.check:last-child{border-bottom:0}
+.ok-mark{color:var(--ok);font-weight:800;flex-shrink:0}
+.bad-mark{color:var(--crit);font-weight:800;flex-shrink:0}
+.check .t{flex:1;color:#c8c8d4}
+.check .t b{color:var(--txt)}
+.check .ev{color:var(--dimmer);font-size:12.5px;margin-top:2px}
+
+footer{padding:40px 0 70px;color:var(--dimmer);font-size:13px;text-align:center}
+.hint{font-size:12px;color:var(--dimmer);margin-bottom:16px;font-style:italic}
+@media(max-width:640px){
+  .fbody{padding-left:22px}
+  .fhead{flex-wrap:wrap}
+  h1{font-size:32px}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="wrap">
+  <div class="brand"><span class="dot"></span>Offensive Security — Authorized Assessment</div>
+  <h1>KRAVE <span>Pre-Beta</span> Security Assessment</h1>
+  <p class="sub">Full-scope vulnerability assessment of <b>krave.aetherkey.pro</b> — the production Build (Hookups · Party · Play) ahead of the 16 Dec 2026 launch and the beta-tester rollout.</p>
+  <div class="meta">
+    <span class="chip">Target <b>krave.aetherkey.pro</b></span>
+    <span class="chip">Date <b>14 Dec 2026</b></span>
+    <span class="chip">Methodology <b>OWASP WSTG / API Top 10</b></span>
+    <span class="chip">Stack <b>Caddy · SPA · Postgres · Socket.IO</b></span>
+    <span class="chip">Tests <b>320+ requests, 6 accounts</b></span>
+  </div>
+
+  <div class="verdict">
+    <h2>Verdict — not safe for public beta as-is</h2>
+    <p><strong>Two issues must be fixed before testers get access.</strong> A trivially exploitable <strong>privacy bypass</strong> lets any logged-in user enumerate the entire user base — including people who explicitly opted out of discovery — with photos, suburb, live online status and last-seen. Separately, <strong>user-controlled image URLs load in other users' browsers</strong>, exposing every viewer's IP address and leaking photo-access patterns. The core access control is stronger than expected (conversations, admin, uploads, IDOR, stored XSS all held), so this is a targeted hardening job, not a rebuild.</p>
+  </div>
+</div>
+</header>
+
+<div class="wrap">
+  <div class="grid">
+    <div class="stat crit"><div class="n">2</div><div class="l">Pre-beta blockers</div></div>
+    <div class="stat high"><div class="n">3</div><div class="l">High</div></div>
+    <div class="stat med"><div class="n">4</div><div class="l">Medium</div></div>
+    <div class="stat ok"><div class="n">6</div><div class="l">Controls that held</div></div>
+  </div>
+
+<section>
+<h2 class="sec">Executive Summary</h2>
+<h3 class="sec">What an attacker gets today</h3>
+<p style="color:#c8c8d4;font-size:15.5px;max-width:840px">An unauthenticated attacker can register an account in seconds. From there, a single request to <code class="i">GET /api/search?q=</code> returns every user in the system with their photos, suburb, age, gender, bio, online status and last-active timestamp — regardless of the <code class="i">show_me</code> visibility setting. On a dating app launching to the skout.com audience, that is a ready-made target list. Because profile images accept arbitrary URLs, the same attacker can host a tracking pixel and learn the IP address, rough location and device of every person who views their profile.</p>
+<p style="color:#c8c8d4;font-size:15.5px;max-width:840px;margin-top:12px">The encouraging part: the team got the hard access-control primitives right. Conversations are bound strictly to matches, blocks are enforced on both REST and Socket.IO, admin endpoints reject normal users, photo deletion is tenant-scoped, and injection is defended in depth by React escaping plus a strict CSP. The gaps are concentrated in discovery/privacy and media handling — fixable in a day.</p>
+</section>
+
+<section>
+<h2 class="sec">Pre-Beta Blockers</h2>
+<h3 class="sec">Fix before beta testers get access</h3>
+<p class="hint">Click any finding to expand full reproduction steps.</p>
+
+<div class="finding open">
+  <div class="fhead">
+    <span class="fid">K-01</span>
+    <div class="ftitle"><h4>Broken Object-Level Authorization — full user-directory enumeration &amp; visibility bypass <span class="tag blocker">Blocker</span></h4></div>
+    <span class="sev CRITICAL">CRITICAL</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 7.5 / High &nbsp;·&nbsp; AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N</div>
+    <h5>Description</h5>
+    <p><code class="i">/api/search</code> ignores the <code class="i">show_me</code> privacy preference and returns the entire user table when the query string is empty or a single character. <code class="i">/api/users/:id</code> likewise returns any user's full profile with no relationship check. Both leak the same sensitive field set for users who have explicitly restricted visibility.</p>
+    <h5>Reproduction</h5>
+<pre><span class="c"># 1. Any authenticated account (free, instant registration)</span>
+curl https://krave.aetherkey.pro/api/search?q= \
+  -H "Authorization: Bearer $TOKEN"
+
+<span class="c"># 2. Returns every user, including show_me=women/men who excluded you</span>
+<span class="r">[{"id":10,"name":"...","photos":[...],"city":"Carlton","age":29,
+  "online":true,"last_active":"2026-12-14T01:41:57Z","show_me":"women"}]</span>
+
+<span class="c"># 3. Direct object reference — no match or swipe required</span>
+curl https://krave.aetherkey.pro/api/users/10 -H "Authorization: Bearer $TOKEN"</pre>
+    <h5>Demonstrated impact</h5>
+    <ul>
+      <li>Confirmed: a male account with <code class="i">show_me</code> set to <code class="i">women</code> was returned by <code class="i">/search</code> to a viewer they had excluded — the exclusion is cosmetic.</li>
+      <li>Confirmed: empty <code class="i">q=</code> returns the full directory; numeric IDs are sequential and enumerable (<code class="i">/users/1…N</code>).</li>
+      <li>Fields exposed: name, age, gender, bio, photos, suburb, distance, online status, last-active timestamp, and the <code class="i">show_me</code> setting itself.</li>
+    </ul>
+    <h5>Why it matters for this product</h5>
+    <p>A dating/hookup app's entire value proposition rests on users trusting that visibility settings work. A scrapable directory of opted-out users — with photos and "online now" — is exactly the dataset used for stalking, catfishing and targeted harassment, and it is also a privacy-notification risk (Australian Privacy Act / APP 6 &amp; 11).</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Apply the same visibility predicate used by <code class="i">/discover</code> inside <code class="i">/search</code> and <code class="i">/users/:id</code> — extract it into one shared <code class="i">canView(viewer, target)</code> helper and call it everywhere.</li>
+      <li>Reject empty/1-character search queries (min length 2–3) and cap results (e.g. 20) with pagination.</li>
+      <li>Do not return <code class="i">show_me</code>, exact <code class="i">last_active</code> or <code class="i">online</code> to non-matches — coarsen to "Active recently" or omit.</li>
+      <li>Consider non-sequential public identifiers (UUIDs) to remove trivial enumeration.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="finding open">
+  <div class="fhead">
+    <span class="fid">K-02</span>
+    <div class="ftitle"><h4>Unrestricted user-controlled image URLs — IP/geolocation disclosure &amp; viewer tracking <span class="tag blocker">Blocker</span></h4></div>
+    <span class="sev HIGH">HIGH</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 6.5 / Medium-High &nbsp;·&nbsp; AV:N/AC:L/PR:L/UI:R/S:U/C:H/I:N/A:N</div>
+    <h5>Description</h5>
+    <p><code class="i">PUT /api/me</code> accepts an arbitrary <code class="i">avatar_url</code> and an arbitrary <code class="i">photos[]</code> array with no origin restriction. Those URLs are written straight into the <code class="i">photos</code> array and rendered as <code class="i">&lt;img src&gt;</code> in every other user's browser. (Profile <em>uploads</em> are correctly type-checked, but this field bypasses that entirely.)</p>
+    <h5>Reproduction</h5>
+<pre><span class="c"># Attacker sets a tracking pixel as their photo</span>
+curl -X PUT https://krave.aetherkey.pro/api/me \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"avatar_url":"https://attacker.example/beacon.png","photos":["https://attacker.example/beacon.png"]}'
+
+<span class="c"># Result: photos = ["https://attacker.example/beacon.png", ...]</span>
+<span class="c"># Verified in a real Chromium session: the victim's browser issues</span>
+<span class="c"># GET https://attacker.example/beacon.png  → attacker logs victim IP,</span>
+<span class="c"># User-Agent and which profiles are being viewed.</span>
+<span class="r">EXTERNAL IMAGE REQUESTS: ["https://httpbin.org/image/png"]  ← from victim browser</span>
+<span class="c"># javascript: URIs are also stored (not executed by React's img, but</span>
+<span class="c"># must still be rejected as a defence-in-depth measure)</span></pre>
+    <h5>Demonstrated impact</h5>
+    <ul>
+      <li>Confirmed via headless Chromium: a third-party URL set as <code class="i">avatar_url</code> loaded in another account's session — the request originates from the viewer's IP.</li>
+      <li>Enables de-anonymisation of viewers, "who is looking at me" intelligence, and drive-by requests to internal services if any renderer ever fetches server-side.</li>
+      <li>A beacon with the victim's own identifier can confirm physical co-location patterns over time.</li>
+    </ul>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Accept <strong>only</strong> server-generated <code class="i">/uploads/…</code> paths: validate that each <code class="i">photos[]</code>/<code class="i">avatar_url</code> entry matches <code class="i">^/uploads/u{userId}-\d+-\d+\.(png|jpg|jpeg|webp)$</code> and belongs to the caller.</li>
+      <li>Make <code class="i">avatar_url</code> derived server-side from the first uploaded photo, not client-supplied.</li>
+      <li>Add <code class="i">Content-Security-Policy: img-src 'self' data: blob:</code> — drop the blanket <code class="i">https:</code> from <code class="i">img-src</code> so third-party images cannot render at all.</li>
+      <li>Serve uploads from a separate cookieless domain and strip EXIF/GPS on ingest.</li>
+    </ul>
+  </div>
+</div>
+</section>
+
+<section>
+<h2 class="sec">High Severity</h2>
+<h3 class="sec">Fix before launch; acceptable to harden during beta</h3>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-03</span>
+    <div class="ftitle"><h4>No rate limiting on messaging — unlimited spam / harassment vector <span class="tag hard">Hardening</span></h4></div>
+    <span class="sev HIGH">HIGH</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 6.5 &nbsp;·&nbsp; AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:L</div>
+    <h5>Description</h5>
+    <p>The Socket.IO <code class="i">message:send</code> event has no per-user throttle. Registration and swipes are throttled (registration 429 after 5; swipes 429 in burst and a 25/day cap) but messaging is not.</p>
+    <h5>Reproduction</h5>
+<pre><span class="c">// 60 messages in a single burst, all persisted</span>
+for (let i=0;i&lt;60;i++) socket.emit('message:send',{toUserId:69,text:'spam '+i});
+<span class="r">// → 60 messages stored in the conversation (~1 second)</span></pre>
+    <h5>Impact</h5>
+    <p>A matched user can flood a victim's chat with hundreds of messages per second — harassment, scam-link spam, DB/notification amplification. On a hookup app, message flooding is the primary abuse channel and is the reason most competitors rate-limit hard. Message length is capped at 1000 chars, so payload size is bounded (good).</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Token-bucket per sender: e.g. 10 messages / 10 s and 100 / hour per conversation, 429 on exceed.</li>
+      <li>Add a per-account global send cap and a new-account warm-up limit (first 24 h).</li>
+      <li>Rate-limit <code class="i">typing</code> events too (currently unthrottled emit).</li>
+      <li>Log and alert on burst patterns; expose a per-user "report spam" that auto-mutes.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-04</span>
+    <div class="ftitle"><h4>No rate limiting on report &amp; support endpoints <span class="tag hard">Hardening</span></h4></div>
+    <span class="sev HIGH">HIGH</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 6.1 &nbsp;·&nbsp; AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:L</div>
+    <h5>Description</h5>
+    <p><code class="i">POST /api/report</code> accepted 20 submissions in rapid succession with 200 OK and no throttle. <code class="i">POST /api/support</code> is unauthenticated and likewise unthrottled. Report details are capped only by body size (a 20 KB details field was accepted).</p>
+    <h5>Reproduction</h5>
+<pre>for i in $(seq 1 20); do
+  curl -s -o /dev/null -w "%{http_code} " -X POST \
+    https://krave.aetherkey.pro/api/report \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+    -d '{"userId":3,"reason":"spam","details":"test"}'
+done
+<span class="r"># 200 200 200 ... (all 20 accepted)</span></pre>
+    <h5>Impact</h5>
+    <p>Report-queue flooding to bury a genuine report or bury an abuser; support-form spam to the operator's inbox; storage amplification. Also note a 500 error is returned for a non-existent <code class="i">userId</code> (see K-08) rather than a clean 404.</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Per-user report limit (e.g. 5/day, 1 per target per day); deduplicate.</li>
+      <li>CAPTCHA + IP throttle on unauthenticated <code class="i">/support</code>; cap message length server-side.</li>
+      <li>Return 404 for unknown target instead of 500.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-05</span>
+    <div class="ftitle"><h4>Swipe-outcome oracle — attacker can learn who liked them without matching <span class="tag hard">Hardening</span></h4></div>
+    <span class="sev MEDIUM">MEDIUM</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 5.3 &nbsp;·&nbsp; AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N</div>
+    <h5>Description</h5>
+    <p><code class="i">POST /api/swipe</code> returns <code class="i">{"matched":true,"match":{…}}</code> synchronously. By swiping "like" across the directory (or via <code class="i">/search</code> results) an attacker discovers instantly which users had already liked them — the "who likes me" paywall value is bypassable, and it enables targeted one-way interest harvesting.</p>
+    <h5>Reproduction</h5>
+<pre>POST /api/swipe {"userId":N,"type":"like"}
+→ {"matched":true,"match":{"id":N,...}}   <span class="c"># N had already liked you</span>
+→ {"matched":false,"match":null}          <span class="c"># they had not</span></pre>
+    <h5>Impact</h5>
+    <p>Bypasses the intended "Likes" reveal flow, and — more importantly for safety — lets a blocked-out user probe whether a specific person is still interested. Low direct data sensitivity but it erodes the product's core monetisation and privacy model. <code class="i">/likes</code> currently returns <code class="i">[]</code> correctly gated, so the design intent is clear.</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Return <code class="i">matched</code> only when appropriate for the product; for anonymous-like designs, never reveal the counterparty in the swipe response.</li>
+      <li>Rate-limit probes (already partly covered by the 25/day swipe cap) and require a match before exposing the "likes you" list.</li>
+    </ul>
+  </div>
+</div>
+</section>
+
+<section>
+<h2 class="sec">Medium &amp; Low</h2>
+<h3 class="sec">Hardening before scale</h3>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-06</span>
+    <div class="ftitle"><h4>Session tokens stored in localStorage + non-HttpOnly cookie; 30-day expiry</h4></div>
+    <span class="sev MEDIUM">MEDIUM</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 4.8 &nbsp;·&nbsp; AV:N/AC:H/PR:L/UI:R/S:U/C:H/I:N/A:N</div>
+    <h5>Description</h5>
+    <p>The JWT is written to <code class="i">localStorage["krave_token"]</code> <em>and</em> to a JS-set cookie with <code class="i">SameSite=Lax</code> but no <code class="i">HttpOnly</code> and no <code class="i">Secure</code> attribute. Tokens have a 30-day <code class="i">exp</code> with no revocation list; only account deletion invalidates them.</p>
+    <h5>Assessment</h5>
+    <p>No XSS was demonstrated (React escapes all text fields; CSP blocks inline/attr handlers), so this is currently <strong>not exploitable</strong>. It is rated Medium because any future XSS — or a malicious browser extension — would yield an immediately usable 30-day credential. The app also passes <code class="i">?token=</code> in URLs when <code class="i">previewAuthFallback</code> is on (currently <code class="i">false</code>), which would leak tokens via Referer/logs if enabled.</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Move to an <code class="i">HttpOnly; Secure; SameSite=Strict</code> cookie set by the server; stop reading tokens from JS.</li>
+      <li>Shorten access-token life (≤ 24 h) and add a refresh/session record with rotation and server-side revocation on password change/reset.</li>
+      <li>Never enable <code class="i">previewAuthFallback</code> in production.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-07</span>
+    <div class="ftitle"><h4>Mass-assignment surface on PUT /api/me — unvalidated URL fields reach the render layer</h4></div>
+    <span class="sev MEDIUM">MEDIUM</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 4.3 &nbsp;·&nbsp; AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N</div>
+    <h5>Description</h5>
+    <p><code class="i">PUT /api/me</code> accepts and persists <code class="i">avatar_url</code> and <code class="i">photos</code> from the client (see K-02). Privilege fields are correctly ignored: attempts to set <code class="i">is_admin</code>, <code class="i">role</code>, <code class="i">id</code>, <code class="i">email</code>, <code class="i">banned</code> were all silently dropped. Age is validated server-side (18–99). So the issue is not privilege escalation but <em>which user-controlled fields are trusted</em>.</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Define an explicit allow-list of writable fields and a schema (zod/joi) per endpoint; never spread the request body.</li>
+      <li>Treat all URL/media fields as server-derived.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-08</span>
+    <div class="ftitle"><h4>Unhandled errors leak as HTTP 500 — report unknown target, oversized upload</h4></div>
+    <span class="sev LOW">LOW</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 3.1 &nbsp;·&nbsp; AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N</div>
+    <h5>Description</h5>
+    <p><code class="i">POST /api/report</code> with a non-existent <code class="i">userId</code> returns <code class="i">500 {"error":"Something went wrong on our side"}</code>. An ~8 MB base64 upload to <code class="i">/me/photos</code> also returns 500 rather than 413. Generic messages are good (no stack traces), but 500s signal unhandled exceptions and can be used to distinguish existence/validation states.</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Validate target existence → 404; validate upload size/type → 413/400 before decode.</li>
+      <li>Add a global error handler that maps known errors and logs unexpected ones with a correlation ID.</li>
+      <li>Cap JSON body size at the proxy (Caddy) and application layer.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-09</span>
+    <div class="ftitle"><h4>Unknown /api/* routes hang ~12 s instead of returning 404</h4></div>
+    <span class="sev LOW">LOW</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS 3.1 — 3.7 &nbsp;·&nbsp; AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:L</div>
+    <h5>Description</h5>
+    <p>Requests to undefined API paths (<code class="i">/api/debug</code>, <code class="i">/api/users</code>, <code class="i">/api/admin</code>) receive no response for ~12 s before timing out. A handful of concurrent requests therefore occupies server resources — a cheap resource-exhaustion primitive, and it also slows any scanner/attacker recon. All non-<code class="i">/api</code> paths correctly fall through to the SPA (200 + index.html).</p>
+    <h5>Remediation</h5>
+    <ul>
+      <li>Add a catch-all <code class="i">app.use('/api', (req,res)=&gt;res.status(404).json({error:'Not found'}))</code> after all routes.</li>
+      <li>Set a request timeout at the proxy.</li>
+    </ul>
+  </div>
+</div>
+
+<div class="finding">
+  <div class="fhead">
+    <span class="fid">K-10</span>
+    <div class="ftitle"><h4>No payment / subscription flow present in this build; "Upgrade" UI is not backed by any endpoint</h4></div>
+    <span class="sev INFO">INFO</span>
+  </div>
+  <div class="fbody">
+    <div class="cvss">CVSS — N/A (informational)</div>
+    <h5>Finding</h5>
+    <p>The production bundle contains no Stripe/checkout/subscription integration and no payment endpoints — the only "upgrade" strings are Socket.IO transport internals. <strong>The payment/subscription flow could not be tested because it does not exist in this build.</strong> It must be assessed separately before it is enabled: price/plan tampering, webhook signature verification, entitlement checks (does a client-side flag gate premium features?), and idempotency.</p>
+    <h5>Recommendation</h5>
+    <p>When billing lands, ensure entitlements are enforced server-side, never trust a client "isPremium" flag, verify webhook signatures, and treat plan/price IDs as server-canonical.</p>
+  </div>
+</div>
+</section>
+
+<section>
+<h2 class="sec">Verification Matrix</h2>
+<h3 class="sec">What held vs what didn't</h3>
+
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Conversation access control (BOLA)</b><div class="ev">GET /messages/:id returns 403/404 for non-matches across 12 IDs; "can only access conversations with matches"</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Admin authorization</b><div class="ev">/admin/reports, /admin/users/:id/ban → 403 "Admin access required" with a valid normal-user token</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Block enforcement</b><div class="ev">Blocked users cannot message (REST + Socket.IO), disappear from discover and search; bidirectional</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Socket message authorization</b><div class="ev">message:send to a non-matched user is silently dropped; nothing persisted</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Photo object-level authz</b><div class="ev">User B deleting user A's photo URL → 404; A's photo untouched</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Privilege mass-assignment</b><div class="ev">is_admin/role/id/email/banned/verified all ignored on PUT /me</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Stored XSS</b><div class="ev">HTML stored raw server-side but React escapes on render; verified in Chromium — no dialog fired, no raw tags in DOM; CSP + object-src 'none' + script-src-attr 'none'</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Upload type enforcement</b><div class="ev">SVG/HTML data URLs rejected; only JPEG/PNG/WebP; 4-photo cap enforced</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>JWT forgery / alg:none</b><div class="ev">20 guessed secrets failed; alg:none → 401 "Invalid session"</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Password reset</b><div class="ev">Enumeration-safe ("ok" for both), single-use token, garbage/empty token rejected</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Token-in-URL acceptance</b><div class="ev">?token= ignored (401) with previewAuthFallback=false</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Account deletion revocation</b><div class="ev">Deleted account's token → 401 "Account not found"</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Registration rate limit</b><div class="ev">429 after 5 signups from one source</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Swipe limit + burst throttle</b><div class="ev">25/day cap reported and enforced; burst → "Too many requests, slow down"; survives re-login (server-side, not token-bound)</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>CORS</b><div class="ev">No Access-Control-Allow-Origin for foreign origins; cross-site reads blocked</div></div></div>
+<div class="check"><span class="ok-mark">✓</span><div class="t"><b>Security headers / TLS</b><div class="ev">HSTS 1y, CSP, X-Frame-Options, nosniff, COOP/CORP, Referrer-Policy; Let's Encrypt valid cert</div></div></div>
+<div class="check"><span class="bad-mark">✗</span><div class="t"><b>Discovery privacy (show_me)</b><div class="ev">Enforced in /discover only — bypassed by /search and /users/:id (K-01)</div></div></div>
+<div class="check"><span class="bad-mark">✗</span><div class="t"><b>Media URL origin allow-list</b><div class="ev">External URLs accepted in avatar_url/photos and rendered to other users (K-02)</div></div></div>
+<div class="check"><span class="bad-mark">✗</span><div class="t"><b>Message rate limiting</b><div class="ev">60 messages/second persisted (K-03)</div></div></div>
+</section>
+
+<section>
+<h2 class="sec">Scope &amp; Methodology</h2>
+<h3 class="sec">What was tested, and what still needs access</h3>
+
+<table>
+<tr><th>Area</th><th>Status</th><th>Notes</th></tr>
+<tr><td>Registration / login / session</td><td>Tested</td><td>6 accounts created, JWT analysed, brute-force, enumeration, revocation</td></tr>
+<tr><td>Password reset</td><td>Tested</td><td>Token flow; could not inspect delivered email (no mailbox access)</td></tr>
+<tr><td>Profile &amp; photo handling</td><td>Tested</td><td>Uploads, type/size limits, IDOR, external URLs</td></tr>
+<tr><td>Messaging (REST + Socket.IO)</td><td>Tested</td><td>Matched-pair messaging, non-match denial, block, flooding, length</td></tr>
+<tr><td>Matching / discovery / search</td><td>Tested</td><td>Visibility, enumeration, swipe limits</td></tr>
+<tr><td>Location features</td><td>Tested</td><td>Coordinates never exposed to others (only distance + suburb); geocode works as designed</td></tr>
+<tr><td>Admin role boundaries</td><td>Tested</td><td>403 for normal user; <b>admin-positive-path untested</b> — no admin account provided</td></tr>
+<tr><td>Payment / subscription</td><td>Not present</td><td>No billing code in build; must be assessed when added</td></tr>
+<tr><td>Email deliverability (SPF/DKIM/DMARC)</td><td>Not tested</td><td>Out of web-app scope; DNS shows Spaceship mail forwarding</td></tr>
+</table>
+
+<h5 class="fbody" style="padding:0;margin-top:22px">What I could not test — and exactly what's needed</h5>
+<ul style="margin-left:18px;color:#c8c8d4;font-size:14.5px">
+  <li><b>Admin functions:</b> a seeded admin account (or a way to elevate a test user) — needed to test report moderation, photo deletion of others, ban/unban for IDOR and privilege abuse.</li>
+  <li><b>Google sign-in:</b> a valid Google ID token / test client — <code class="i">/auth/google</code> is rate-limited and I would not forge a credential.</li>
+  <li><b>Password-reset email:</b> access to the inbox for a test address, to verify token entropy, expiry and that the reset link uses the canonical host (host-header injection check).</li>
+  <li><b>Real photo EXIF / GPS:</b> a real camera JPEG with GPS tags, to confirm stripping on ingest.</li>
+  <li><b>Production-only:</b> WAF/CDN behaviour, autoscaling limits, and any feature flags enabled only in prod.</li>
+</ul>
+</section>
+
+<footer>
+  <p><b>KRAVE Pre-Beta Security Assessment</b> · 14 December 2026 · Authorized test of krave.aetherkey.pro</p>
+  <p style="margin-top:8px">All testing used self-registered test accounts and test data. No real user data was modified or deleted. Findings marked "confirmed" were reproduced against the live dev build.</p>
+</footer>
+</div>
+
+<script>
+document.querySelectorAll('.fhead').forEach(h=>{
+  h.addEventListener('click',()=>h.parentElement.classList.toggle('open'));
+});
+</script>
+</body>
+</html>
