@@ -18,7 +18,9 @@ const io = new Server(server, { cors: { origin: corsOrigins.length ? corsOrigins
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = process.env.PORT || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
-const googleClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
+// Off by default; set GOOGLE_AUTH_ENABLED=true to bring back the Google button.
+const GOOGLE_AUTH_ENABLED = process.env.GOOGLE_AUTH_ENABLED === 'true';
+const googleClient = GOOGLE_AUTH_ENABLED && GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 
 // Password recovery is a launch-critical production feature. Fail fast rather
 // than silently accepting requests when no delivery provider/sender is set.
@@ -282,6 +284,23 @@ async function sendResetEmail(toEmail, resetUrl) {
 
 // ---------- geocoding (OpenStreetMap Nominatim) ----------
 const NOMINATIM_URL = process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org';
+// Launch focus: only Melbourne metro locations are accepted. Set MELBOURNE_ONLY=false later.
+const MELBOURNE_ONLY = process.env.MELBOURNE_ONLY !== 'false';
+const MELBOURNE_BOUNDS = { minLat: -38.25, maxLat: -37.55, minLng: 144.55, maxLng: 145.55 };
+const MELBOURNE_ERROR = 'KRAVE is Melbourne-only for now — your location looks outside Greater Melbourne.';
+
+function outsideMelbourne(lat, lng) {
+  if (!MELBOURNE_ONLY || lat == null || lng == null) return null;
+  const la = Number(lat);
+  const ln = Number(lng);
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
+  if (la < MELBOURNE_BOUNDS.minLat || la > MELBOURNE_BOUNDS.maxLat ||
+      ln < MELBOURNE_BOUNDS.minLng || ln > MELBOURNE_BOUNDS.maxLng) {
+    return MELBOURNE_ERROR;
+  }
+  return null;
+}
+
 const geocodeCache = new Map();
 let lastGeocodeAt = 0;
 let geocodeQueue = Promise.resolve();
@@ -322,7 +341,8 @@ function geocodeFetch(path) {
 }
 
 async function searchPlace(query) {
-  const data = await geocodeFetch(`/search?format=jsonv2&addressdetails=1&limit=1&q=${encodeURIComponent(query)}`);
+  const bias = MELBOURNE_ONLY ? '&countrycodes=au&viewbox=144.55,-37.55,145.55,-38.25&bounded=0' : '';
+  const data = await geocodeFetch(`/search?format=jsonv2&addressdetails=1&limit=1${bias}&q=${encodeURIComponent(query)}`);
   const hit = Array.isArray(data) ? data[0] : null;
   if (!hit) return null;
   const lat = Number(hit.lat);
@@ -343,6 +363,38 @@ async function reversePlace(lat, lng) {
   };
 }
 
+// Resolve a signup/profile location to coordinates and enforce the Melbourne launch area.
+async function resolveLocation({ lat, lng, city }) {
+  let la = lat != null && lat !== '' ? Number(lat) : null;
+  let ln = lng != null && lng !== '' ? Number(lng) : null;
+  let label = city != null ? String(city).trim().slice(0, 80) : '';
+
+  if (!Number.isFinite(la) || !Number.isFinite(ln)) {
+    if (!label) return { error: 'Add your Melbourne suburb so we can show you people nearby' };
+    try {
+      const place = await searchPlace(label);
+      if (!place) return { error: 'We could not find that location — try a Melbourne suburb like Fitzroy or St Kilda' };
+      la = place.lat;
+      ln = place.lng;
+      if (!label || label === 'Current location') label = place.label;
+    } catch (e) {
+      console.error('[geocode] signup:', e.message);
+      return { error: 'Location lookup is unavailable right now — try again in a moment' };
+    }
+  }
+
+  if (!label) {
+    try {
+      const place = await reversePlace(la, ln);
+      if (place) label = place.label;
+    } catch { /* coordinates are enough */ }
+  }
+
+  const err = outsideMelbourne(la, ln);
+  if (err) return { error: err };
+  return { lat: la, lng: ln, city: label || 'Melbourne' };
+}
+
 // ---------- auth routes ----------
 app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
   const { email, password, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, termsAccepted } = req.body || {};
@@ -356,6 +408,9 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
   const existing = await db.get('SELECT id FROM users WHERE email = ?', [email.toLowerCase()]);
   if (existing) return res.status(409).json({ error: 'An account with that email already exists' });
 
+  const loc = await resolveLocation({ lat, lng, city });
+  if (loc.error) return res.status(400).json({ error: loc.error });
+
   const info = await db.run(
     `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, legal_accepted_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
@@ -367,9 +422,9 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
       gender || '',
       bio || '',
       JSON.stringify(Array.isArray(interests) ? interests : []),
-      lat != null ? parseFloat(lat) : null,
-      lng != null ? parseFloat(lng) : null,
-      city || '',
+      loc.lat,
+      loc.lng,
+      loc.city,
       avatar_url || '',
       ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
     ]
@@ -406,6 +461,7 @@ async function verifyGoogleCredential(credential) {
 }
 
 app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
+  if (!GOOGLE_AUTH_ENABLED) return res.status(503).json({ error: 'Google sign-in is currently disabled' });
   if (!googleClient) return res.status(503).json({ error: 'Google sign-in is not configured' });
   const { credential, name, age, gender, bio, interests, lat, lng, city, show_me, termsAccepted } = req.body || {};
   if (!credential) return res.status(400).json({ error: 'Missing Google credential' });
@@ -446,6 +502,9 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
     return res.status(400).json({ error: 'You must be 18 or older to use KRAVE' });
   }
 
+  const loc = await resolveLocation({ lat, lng, city });
+  if (loc.error) return res.status(400).json({ error: loc.error });
+
   const info = await db.run(
     `INSERT INTO users (email, password_hash, google_sub, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, legal_accepted_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
@@ -458,9 +517,9 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
       gender || '',
       bio || '',
       JSON.stringify(Array.isArray(interests) ? interests : []),
-      lat != null ? parseFloat(lat) : null,
-      lng != null ? parseFloat(lng) : null,
-      city || '',
+      loc.lat,
+      loc.lng,
+      loc.city,
       profile.picture || '',
       ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
     ]
@@ -607,7 +666,7 @@ app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
   // only outside production and is enabled in the frontend from this flag.
-  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_CLIENT_ID });
+  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '', melbourneOnly: MELBOURNE_ONLY });
 });
 
 app.get('/api/health', ah(async (req, res) => {
@@ -642,21 +701,24 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
     return res.status(400).json({ error: 'Invalid coordinates' });
   }
 
-  const nextCity = city != null ? String(city).trim().slice(0, 80) : me.city;
+  let nextCity = city != null ? String(city).trim().slice(0, 80) : me.city;
   let nextLat = lat != null && lat !== '' ? Number(lat) : me.lat;
   let nextLng = lng != null && lng !== '' ? Number(lng) : me.lng;
+  if (!nextCity) return res.status(400).json({ error: 'Add your Melbourne suburb so we can show you people nearby' });
   const cityChanged = city != null && nextCity !== String(me.city || '').trim();
   const coordsChanged =
     (lat != null && lat !== '' && Number(lat) !== Number(me.lat)) ||
     (lng != null && lng !== '' && Number(lng) !== Number(me.lng));
   // Typed a new location without using GPS? Resolve it so distance search still works.
-  if (cityChanged && !coordsChanged && nextCity) {
-    try {
-      const place = await searchPlace(nextCity);
-      if (place) { nextLat = place.lat; nextLng = place.lng; }
-    } catch (e) {
-      console.error('[geocode] profile save:', e.message);
-    }
+  if (cityChanged && !coordsChanged) {
+    const loc = await resolveLocation({ city: nextCity });
+    if (loc.error) return res.status(400).json({ error: loc.error });
+    nextLat = loc.lat;
+    nextLng = loc.lng;
+    nextCity = loc.city;
+  } else {
+    const err = outsideMelbourne(nextLat, nextLng);
+    if (err) return res.status(400).json({ error: err });
   }
 
   await db.run(
@@ -692,7 +754,9 @@ app.get('/api/geocode', auth, geocodeLimiter, ah(async (req, res) => {
   if (q.length < 2 || q.length > 120) return res.status(400).json({ error: 'Enter a town or suburb to look up' });
   try {
     const place = await searchPlace(q);
-    if (!place) return res.status(404).json({ error: 'Location not found — try a nearby town or suburb' });
+    if (!place) return res.status(404).json({ error: 'Location not found — try a Melbourne suburb' });
+    const notMelbourne = outsideMelbourne(place.lat, place.lng);
+    if (notMelbourne) return res.status(404).json({ error: notMelbourne });
     res.json(place);
   } catch (e) {
     console.error('[geocode]', e.message);
@@ -706,6 +770,8 @@ app.get('/api/geocode/reverse', auth, geocodeLimiter, ah(async (req, res) => {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
     return res.status(400).json({ error: 'Invalid coordinates' });
   }
+  const notMelbourne = outsideMelbourne(lat, lng);
+  if (notMelbourne) return res.status(400).json({ error: notMelbourne });
   try {
     const place = await reversePlace(lat, lng);
     if (!place) return res.status(404).json({ error: 'Could not find your suburb' });
@@ -934,7 +1000,7 @@ app.post('/api/me/photo', auth, writeLimiter, ah(async (req, res) => {
   }
 }));
 
-// ---------- user search (Skout-style browse) ----------
+// ---------- user search (browse) ----------
 // GET /api/search?q=&minAge=&maxAge=&distance=&interests=a,b&sort=distance|active|new&online=1
 app.get('/api/search', auth, ah(async (req, res) => {
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
@@ -951,7 +1017,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
   const sort = req.query.sort || 'distance';
   const onlineOnly = req.query.online === '1';
 
-  // Search is a browsable directory (Skout-style): show everyone except people
+  // Search is a browsable directory: show everyone except people
   // you've blocked or who blocked you. Swipe history is surfaced, not filtered,
   // so you can always look someone up again.
   const blocked = await blockedIds(me.id);

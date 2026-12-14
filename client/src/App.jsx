@@ -2,22 +2,13 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { api, getPreviewAuthFallback, getRuntimeConfig, getToken, setToken } from './api';
 
-const CITIES = [
-  { name: 'Melbourne CBD', lat: -37.8136, lng: 144.9631 },
-  { name: 'Fitzroy', lat: -37.7982, lng: 144.9784 },
-  { name: 'Brunswick', lat: -37.7651, lng: 144.9606 },
-  { name: 'Richmond', lat: -37.8246, lng: 144.9937 },
-  { name: 'South Yarra', lat: -37.8386, lng: 144.9923 },
-  { name: 'St Kilda', lat: -37.8678, lng: 144.9769 },
-  { name: 'Footscray', lat: -37.8014, lng: 144.9014 },
-  { name: 'Northcote', lat: -37.7667, lng: 144.9972 },
-  { name: 'Prahran', lat: -37.85, lng: 144.99 },
-  { name: 'Carlton', lat: -37.8067, lng: 144.968 },
-  { name: 'Sydney', lat: -33.8688, lng: 151.2093 },
-  { name: 'Brisbane', lat: -27.4698, lng: 153.0251 },
-  { name: 'Perth', lat: -31.9505, lng: 115.8605 },
-  { name: 'Adelaide', lat: -34.9285, lng: 138.6007 },
+const MELBOURNE_SUBURBS = [
+  'Melbourne CBD', 'Fitzroy', 'Collingwood', 'Brunswick', 'Carlton', 'Richmond',
+  'South Yarra', 'Prahran', 'St Kilda', 'Footscray', 'Northcote', 'Hawthorn',
+  'Docklands', 'Southbank', 'Cremorne', 'Abbotsford', 'Balaclava', 'Elwood',
+  'Brighton', 'Caulfield', 'Clayton', 'Box Hill', 'Doncaster', 'Werribee',
 ];
+
 
 function Avatar({ user, size = 48, className = '' }) {
   const initials = (user?.name || '?')
@@ -324,13 +315,16 @@ function AuthScreen({ onAuth }) {
   const [resetToken] = useState(() => {
     try { return new URLSearchParams(window.location.hash.slice(1)).get('reset'); } catch { return null; }
   });
-  const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', show_me: 'everyone', city: CITIES[0].name, bio: '', interests: '' });
+  const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', show_me: 'everyone', city: '', lat: '', lng: '', bio: '', interests: '' });
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [geoNote, setGeoNote] = useState('');
   const [googleClientId, setGoogleClientId] = useState('');
   const [googleCredential, setGoogleCredential] = useState('');
   const [googleProfile, setGoogleProfile] = useState(null);
+  const autoLocated = useRef(false);
   const SHOW_DEMO = !import.meta.env.PROD;
   useEffect(() => {
     getRuntimeConfig().then((c) => setGoogleClientId(c.googleClientId || ''));
@@ -343,6 +337,53 @@ function AuthScreen({ onAuth }) {
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
+  const detectLocation = useCallback(({ silent = false } = {}) => {
+    if (!navigator.geolocation) {
+      if (!silent) alert('Geolocation is not supported on this device — type your suburb instead.');
+      return;
+    }
+    setLocating(true);
+    setGeoNote('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude.toFixed(5);
+        const lng = pos.coords.longitude.toFixed(5);
+        let label = '';
+        try {
+          const place = await api.reverseGeocode(lat, lng);
+          if (place && place.label) label = place.label;
+        } catch { /* coordinates still work */ }
+        setForm((f) => ({ ...f, lat, lng, city: label || f.city }));
+        setGeoNote(label ? `Using ${label}.` : 'Location added — type your suburb if it looks wrong.');
+        setLocating(false);
+      },
+      (err) => {
+        setLocating(false);
+        if (silent) {
+          setGeoNote('Allow location access for better matches, or type your suburb below.');
+          return;
+        }
+        alert(err && err.code === 1
+          ? 'Location permission was denied. Allow location access in your browser settings, or type your suburb.'
+          : 'Could not get your location — check location services, or type your suburb.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 300000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    if ((mode === 'register' || mode === 'google') && !autoLocated.current) {
+      autoLocated.current = true;
+      detectLocation({ silent: true });
+    }
+  }, [mode, detectLocation]);
+
+  const locationPayload = () => {
+    const city = form.city.trim();
+    if (!city && !form.lat) throw new Error('Add your Melbourne suburb so we can show you people nearby');
+    return { city, lat: form.lat || undefined, lng: form.lng || undefined };
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
@@ -353,7 +394,6 @@ function AuthScreen({ onAuth }) {
         if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
         const ageNum = form.age ? Number(form.age) : NaN;
         if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
-        const city = CITIES.find((c) => c.name === form.city) || CITIES[0];
         res = await api.googleAuth({
           credential: googleCredential,
           name: form.name,
@@ -363,15 +403,12 @@ function AuthScreen({ onAuth }) {
           termsAccepted: agreed,
           bio: form.bio,
           interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
-          lat: city.lat,
-          lng: city.lng,
-          city: city.name,
+          ...locationPayload(),
         });
       } else if (mode === 'register') {
         if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
         const ageNum = form.age ? Number(form.age) : NaN;
         if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
-        const city = CITIES.find((c) => c.name === form.city) || CITIES[0];
         res = await api.register({
           email: form.email,
           password: form.password,
@@ -382,9 +419,7 @@ function AuthScreen({ onAuth }) {
           termsAccepted: agreed,
           bio: form.bio,
           interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
-          lat: city.lat,
-          lng: city.lng,
-          city: city.name,
+          ...locationPayload(),
         });
       } else {
         res = await api.login({ email: form.email, password: form.password });
@@ -445,14 +480,23 @@ function AuthScreen({ onAuth }) {
 
   return (
     <div className="auth-screen">
+      <div className="auth-glow" aria-hidden="true" />
       <div className="auth-hero">
+        <div className="hero-badge">🔥 Melbourne&rsquo;s newest dating app</div>
         <img src="/banner.png" alt="KRAVE — Hookups, Party, Play" className="auth-banner" />
       </div>
       <div className="landing">
-        <h1 className="landing-title">Skout is shutting down.<br />Meet people nearby on KRAVE.</h1>
-        <p className="landing-sub">Swipe, match, and chat with people around you — same vibe, new home. Free, installable to your home screen, 18+ only.</p>
+        <h1 className="landing-title">Meet someone<br /><span className="text-gradient">worth staying in for.</span></h1>
+        <p className="landing-sub">Swipe through real people near you, match instantly, and turn a spark into plans tonight. Free, 18+, and made for Melbourne.</p>
         <div className="landing-points">
-          <span>🧭 Discover nearby</span><span>💬 Real-time chat</span><span>🔥 Likes & matches</span><span>🛡️ Block & report</span>
+          <div className="landing-point"><span className="lp-icon">🧭</span><strong>Nearby</strong><small>Real people in your suburb</small></div>
+          <div className="landing-point"><span className="lp-icon">💬</span><strong>Instant chat</strong><small>No waiting around</small></div>
+          <div className="landing-point"><span className="lp-icon">🔥</span><strong>Real matches</strong><small>Only when it&rsquo;s mutual</small></div>
+        </div>
+        <div className="landing-cta-row">
+          <span className="landing-pill">Free to join</span>
+          <span className="landing-pill">18+ only</span>
+          <span className="landing-pill">Melbourne</span>
         </div>
         <p className="landing-install">📱 <strong>Install:</strong> tap Share → “Add to Home Screen” (iPhone) or menu → “Install app” (Android).</p>
       </div>
@@ -494,11 +538,24 @@ function AuthScreen({ onAuth }) {
             <option value="nonbinary">Non-binary people</option>
           </select>
         </label>
-        <label>Suburb / city
-                <select value={form.city} onChange={(e) => set('city', e.target.value)}>
-                  {CITIES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-                </select>
+        <label>Melbourne suburb
+                <input
+                  value={form.city}
+                  onChange={(e) => set('city', e.target.value)}
+                  placeholder="e.g. Fitzroy"
+                  maxLength={80}
+                  list="melbourne-suburbs"
+                  autoComplete="address-level2"
+                />
+                <datalist id="melbourne-suburbs">
+                  {MELBOURNE_SUBURBS.map((name) => <option key={name} value={name} />)}
+                </datalist>
               </label>
+              <button type="button" className="btn-ghost btn-small" onClick={() => detectLocation()} disabled={locating}>
+                {locating ? '📍 Finding your location…' : '📍 Use my current location'}
+              </button>
+              {geoNote && <div className="geo-status">{geoNote}</div>}
+              <p className="auth-note auth-melbourne">KRAVE is Melbourne-only for now.</p>
               <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="3" placeholder="Tell people a bit about yourself…" /></label>
               <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
             </>
@@ -734,7 +791,7 @@ function MatchCelebration({ me, user, onClose, onMessage, onViewProfile }) {
   );
 }
 
-// ---------------- Search (Skout-style browse) ----------------
+// ---------------- Search (browse) ----------------
 function SearchScreen({ me, onOpenProfile }) {
   const [q, setQ] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');

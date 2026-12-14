@@ -23,7 +23,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 
 ## P1 — Required before advertising
 
-- [x] **Public landing page:** Logged-out visitors see the KRAVE/Skout transition message, app overview and install guidance; share metadata is present.
+- [x] **Public landing page:** Logged-out visitors see the KRAVE pitch, app overview and install guidance; share metadata is present.
 - [~] **Domain and sharing:** Caddy and `APP_URL` are configured for `krave.aetherkey.pro`. **Operator check:** point DNS to the VPS and verify HTTPS. After purchasing `krave.app`, update DNS, Caddy and `APP_URL` (retain the temporary domain as an alias if desired).
 - [~] **PWA:** 192/512 icons, Apple touch icon, manifest, service worker and iOS metadata are present. **Operator check:** install and exercise it on real iOS and Android devices.
 - [~] **Self-hosted deployment:** Docker image bundles PostgreSQL; Compose runs the app with persistent `/data` and Caddy; the app port is not publicly exposed. **Operator action:** provision and deploy to a Linux VPS, then run production smoke checks. No VPS/DNS/live deployment has been completed here.
