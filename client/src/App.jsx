@@ -266,6 +266,56 @@ function ResetPassword({ token, onDone, onShowLegal }) {
   );
 }
 
+// Google Identity Services button. Renders only when a client ID is configured.
+function GoogleButton({ clientId, onCredential }) {
+  const holder = useRef(null);
+  const callbackRef = useRef(onCredential);
+  callbackRef.current = onCredential;
+
+  useEffect(() => {
+    if (!clientId || !holder.current) return;
+    let cancelled = false;
+    let poll;
+    const render = () => {
+      if (cancelled || !holder.current || !window.google?.accounts?.id) return false;
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: (response) => { if (response?.credential) callbackRef.current(response.credential); },
+        auto_select: false,
+        cancel_on_tap_outside: true,
+      });
+      window.google.accounts.id.renderButton(holder.current, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'pill',
+        width: 320,
+      });
+      return true;
+    };
+    if (!render()) {
+      let script = document.getElementById('gsi-client');
+      if (!script) {
+        script = document.createElement('script');
+        script.id = 'gsi-client';
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      }
+      const onLoad = () => { if (render()) clearInterval(poll); };
+      script.addEventListener('load', onLoad);
+      poll = setInterval(() => { if (render()) clearInterval(poll); }, 300);
+      return () => { cancelled = true; clearInterval(poll); script.removeEventListener('load', onLoad); };
+    }
+    return () => { cancelled = true; };
+  }, [clientId]);
+
+  if (!clientId) return null;
+  return <div className="google-signin" ref={holder} />;
+}
+
 // ---------------- Auth ----------------
 function AuthScreen({ onAuth }) {
   const [mode, setMode] = useState('login');
@@ -278,7 +328,13 @@ function AuthScreen({ onAuth }) {
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googleClientId, setGoogleClientId] = useState('');
+  const [googleCredential, setGoogleCredential] = useState('');
+  const [googleProfile, setGoogleProfile] = useState(null);
   const SHOW_DEMO = !import.meta.env.PROD;
+  useEffect(() => {
+    getRuntimeConfig().then((c) => setGoogleClientId(c.googleClientId || ''));
+  }, []);
   useEffect(() => {
     const syncSupportRoute = () => setView(window.location.pathname === '/support' ? 'support' : 'auth');
     window.addEventListener('popstate', syncSupportRoute);
@@ -293,7 +349,25 @@ function AuthScreen({ onAuth }) {
     setError('');
     try {
       let res;
-      if (mode === 'register') {
+      if (mode === 'google') {
+        if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
+        const ageNum = form.age ? Number(form.age) : NaN;
+        if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
+        const city = CITIES.find((c) => c.name === form.city) || CITIES[0];
+        res = await api.googleAuth({
+          credential: googleCredential,
+          name: form.name,
+          age: ageNum,
+          gender: form.gender,
+          show_me: form.show_me,
+          termsAccepted: agreed,
+          bio: form.bio,
+          interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
+          lat: city.lat,
+          lng: city.lng,
+          city: city.name,
+        });
+      } else if (mode === 'register') {
         if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
         const ageNum = form.age ? Number(form.age) : NaN;
         if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
@@ -334,6 +408,33 @@ function AuthScreen({ onAuth }) {
     setBusy(false);
   };
 
+  const googleSignIn = async (credential) => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.googleAuth({ credential });
+      if (res.token) {
+        await onAuth(res.token);
+      } else if (res.needsProfile) {
+        setGoogleCredential(credential);
+        setGoogleProfile(res.profile);
+        setForm((f) => ({ ...f, name: res.profile.name || f.name, email: res.profile.email || f.email }));
+        setMode('google');
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  };
+
+  const cancelGoogle = () => {
+    setMode('login');
+    setGoogleCredential('');
+    setGoogleProfile(null);
+    setAgreed(false);
+    setError('');
+  };
+
   if (view === 'support') return <SupportScreen onBack={() => { try { window.history.replaceState(null, '', '/'); } catch {} setView('auth'); }} />;
   if (resetToken) {
     if (view === 'legal') return <LegalScreen kind={legalKind} onBack={() => setView('auth')} />;
@@ -356,12 +457,22 @@ function AuthScreen({ onAuth }) {
         <p className="landing-install">📱 <strong>Install:</strong> tap Share → “Add to Home Screen” (iPhone) or menu → “Install app” (Android).</p>
       </div>
       <div className="auth-card">
-        <div className="auth-tabs">
-          <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Log in</button>
-          <button className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Sign up</button>
-        </div>
+        {mode !== 'google' && (
+          <div className="auth-tabs">
+            <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Log in</button>
+            <button className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Sign up</button>
+          </div>
+        )}
+        {mode === 'google' ? (
+          <p className="auth-note google-complete-note">Signed in with Google as <strong>{googleProfile?.email}</strong>. Finish your profile to create your KRAVE account.</p>
+        ) : googleClientId ? (
+          <>
+            <GoogleButton clientId={googleClientId} onCredential={googleSignIn} />
+            <div className="auth-divider"><span>or</span></div>
+          </>
+        ) : null}
         <form onSubmit={submit} className="form">
-          {mode === 'register' && (
+          {(mode === 'register' || mode === 'google') && (
             <>
               <label>Name<input value={form.name} onChange={(e) => set('name', e.target.value)} required placeholder="Your first name" /></label>
               <div className="form-row">
@@ -392,16 +503,23 @@ function AuthScreen({ onAuth }) {
               <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
             </>
           )}
-          <label>Email<input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required placeholder="you@example.com" /></label>
-          <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required minLength={mode === 'register' ? 8 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} placeholder={mode === 'register' ? 'At least 8 characters' : '••••••••'} /></label>
-          {mode === 'register' && (
+          {mode !== 'google' && (
+            <>
+              <label>Email<input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required placeholder="you@example.com" /></label>
+              <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required minLength={mode === 'register' ? 8 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} placeholder={mode === 'register' ? 'At least 8 characters' : '••••••••'} /></label>
+            </>
+          )}
+          {(mode === 'register' || mode === 'google') && (
             <label className="check-row">
               <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} required />
               <span>I confirm I am 18+ and agree to the <button type="button" className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> & <button type="button" className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy Policy</button></span>
             </label>
           )}
           {error && <div className="error">{error}</div>}
-          <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Log in'}</button>
+          <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}</button>
+          {mode === 'google' && (
+            <button type="button" className="btn-ghost btn-block" onClick={cancelGoogle}>Cancel</button>
+          )}
         </form>
         {mode === 'login' && (
           <button className="btn-ghost btn-block" onClick={() => setView('forgot')}>Forgot password?</button>

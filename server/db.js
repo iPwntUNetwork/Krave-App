@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
+  google_sub TEXT,
   name TEXT NOT NULL,
   age INTEGER,
   gender TEXT DEFAULT '',
@@ -115,6 +116,8 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
   if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
   if (!cols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0');
   if (!cols.includes('is_banned')) db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0');
+  if (!cols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
   const rcols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
   if (!rcols.includes('resolved')) db.exec('ALTER TABLE reports ADD COLUMN resolved INTEGER DEFAULT 0');
 
@@ -189,6 +192,7 @@ CREATE TABLE IF NOT EXISTS users (
   id SERIAL PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
+  google_sub TEXT,
   name TEXT NOT NULL,
   age INTEGER,
   gender TEXT DEFAULT '',
@@ -265,6 +269,8 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
 ALTER TABLE users ADD COLUMN IF NOT EXISTS legal_accepted_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INTEGER DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;
 `);
     },

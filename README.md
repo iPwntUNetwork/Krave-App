@@ -66,11 +66,19 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `DATABASE_URL` | *(unset in bundled Docker mode)* | Optional external Postgres URL. The Docker entrypoint supplies an internal URL when using its bundled server. |
 | `DATABASE_SSL` | `true` | Set `false` for local/Docker Postgres. |
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
+| `GOOGLE_CLIENT_ID` | *(unset)* | Public Google OAuth Web Client ID. When set, shows "Continue with Google". Add your site URL as an authorized JavaScript origin in Google Cloud. |
 | `PORT` | `3000` | Internal app port, proxied by Caddy in the VPS Compose setup. |
 | `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
 | `UPLOADS_DIR` | `server/public/uploads` | Where profile photos are written. Use a volume path in production. |
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
+
+### Google sign-in (optional)
+
+1. Google Cloud Console → **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**.
+2. Add **Authorized JavaScript origins**: `https://krave.aetherkey.pro` (add `http://localhost:5173` for local dev). No redirect URI is needed for the ID-token button flow.
+3. Set `GOOGLE_CLIENT_ID=<your client id>` in `.env`, then run `docker compose up -d`.
+4. New Google users complete the 18+ age, gender, location and Terms step before their account is created.
 
 **Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 

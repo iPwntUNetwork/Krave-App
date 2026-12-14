@@ -5,6 +5,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { OAuth2Client } = require('google-auth-library');
 const path = require('path');
 const fs = require('fs');
 const db = require('./db');
@@ -16,6 +17,8 @@ const io = new Server(server, { cors: { origin: corsOrigins.length ? corsOrigins
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const PORT = process.env.PORT || 3000;
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const googleClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 
 // Password recovery is a launch-critical production feature. Fail fast rather
 // than silently accepting requests when no delivery provider/sender is set.
@@ -61,13 +64,14 @@ app.use(helmet({
       fontSrc: ["'self'", 'https:', 'data:'],
       formAction: ["'self'"],
       frameAncestors: ["'self'"],
-      imgSrc: ["'self'", 'data:', 'https:'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
       objectSrc: ["'none'"],
-      scriptSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://accounts.google.com'],
       scriptSrcAttr: ["'none'"],
-      styleSrc: ["'self'", "'unsafe-inline'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com'],
       styleSrcAttr: ["'unsafe-inline'"],
-      connectSrc: ["'self'", 'ws:', 'wss:'],
+      frameSrc: ["'self'", 'https://accounts.google.com'],
+      connectSrc: ["'self'", 'ws:', 'wss:', 'https://accounts.google.com'],
       upgradeInsecureRequests: IS_PROD ? [] : null,
     },
   },
@@ -77,7 +81,7 @@ app.use(helmet({
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
 }));
 app.use((req, res, next) => {
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
   next();
 });
 // CORS: same-origin by default; explicitly allow configured origins only.
@@ -323,6 +327,84 @@ app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
   res.json({ token: signToken(user), user: await publicUser(user) });
 }));
 
+// ---------- Google sign-in / signup ----------
+async function verifyGoogleCredential(credential) {
+  if (!googleClient) throw new Error('Google sign-in is not configured');
+  const ticket = await googleClient.verifyIdToken({
+    idToken: String(credential),
+    audience: GOOGLE_CLIENT_ID,
+  });
+  const payload = ticket.getPayload();
+  if (!payload || !payload.sub || !payload.email || payload.email_verified !== true) {
+    throw new Error('Google did not return a verified email address');
+  }
+  return payload;
+}
+
+app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
+  if (!googleClient) return res.status(503).json({ error: 'Google sign-in is not configured' });
+  const { credential, name, age, gender, bio, interests, lat, lng, city, show_me, termsAccepted } = req.body || {};
+  if (!credential) return res.status(400).json({ error: 'Missing Google credential' });
+
+  let payload;
+  try {
+    payload = await verifyGoogleCredential(credential);
+  } catch {
+    return res.status(401).json({ error: 'Google sign-in failed — please try again' });
+  }
+
+  const email = String(payload.email).toLowerCase();
+  let user = await db.get('SELECT * FROM users WHERE google_sub = ?', [payload.sub]);
+  if (!user) user = await db.get('SELECT * FROM users WHERE email = ?', [email]);
+
+  if (user) {
+    // Link the Google account to an existing email/password account on first use.
+    if (!user.google_sub) await db.run('UPDATE users SET google_sub = ? WHERE id = ?', [payload.sub, user.id]);
+    if (user.is_banned) return res.status(403).json({ error: 'This account has been suspended. Contact support if you think this is a mistake.' });
+    if (!Number.isInteger(Number(user.age)) || Number(user.age) < 18) {
+      return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
+    }
+    return res.json({ token: signToken(user), user: await publicUser(user) });
+  }
+
+  // New account: the client must collect the 18+ profile details before we create it.
+  const profile = {
+    email,
+    name: String(payload.name || '').slice(0, 60),
+    picture: payload.picture || '',
+  };
+  if (termsAccepted !== true || age == null || age === '') {
+    return res.json({ needsProfile: true, profile });
+  }
+
+  const ageNum = Number(age);
+  if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) {
+    return res.status(400).json({ error: 'You must be 18 or older to use KRAVE' });
+  }
+
+  const info = await db.run(
+    `INSERT INTO users (email, password_hash, google_sub, name, age, gender, bio, interests, lat, lng, city, avatar_url, show_me, legal_accepted_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    [
+      email,
+      bcrypt.hashSync(require('crypto').randomBytes(32).toString('hex'), 10),
+      payload.sub,
+      String(name || profile.name || 'KRAVE user').slice(0, 60),
+      ageNum,
+      gender || '',
+      bio || '',
+      JSON.stringify(Array.isArray(interests) ? interests : []),
+      lat != null ? parseFloat(lat) : null,
+      lng != null ? parseFloat(lng) : null,
+      city || '',
+      profile.picture || '',
+      ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
+    ]
+  );
+  const created = await db.get('SELECT * FROM users WHERE id = ?', [info.lastInsertRowid]);
+  res.json({ token: signToken(created), user: await publicUser(created) });
+}));
+
 // ---------- password reset ----------
 app.post('/api/auth/forgot', authLimiter, ah(async (req, res) => {
   const { email } = req.body || {};
@@ -461,7 +543,7 @@ app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
   // only outside production and is enabled in the frontend from this flag.
-  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS });
+  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_CLIENT_ID });
 });
 
 app.get('/api/health', ah(async (req, res) => {

@@ -1223,3 +1223,10 @@ input, select, textarea { font-family: inherit; }
   .match-portrait-me, .match-portrait-them, .match-heart-burst,
   .match-celebration::before, .match-celebration::after { animation: none !important; }
 }
+
+/* Google sign-in */
+.google-signin { display: flex; justify-content: center; min-height: 44px; margin: 4px 0 2px; }
+.google-signin > div { width: 100% !important; }
+.auth-divider { display: flex; align-items: center; gap: 10px; margin: 12px 0; color: #8b8b96; font-size: 11px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+.auth-divider::before, .auth-divider::after { content: ''; flex: 1; height: 1px; background: rgba(255, 255, 255, 0.12); }
+.google-complete-note { margin: 6px 0 14px; }

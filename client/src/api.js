@@ -82,6 +82,7 @@ export async function health() {
 
 export const api = {
   register: (body) => req('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  googleAuth: (body) => req('/auth/google', { method: 'POST', body: JSON.stringify(body) }),
   login: (body) => req('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   forgotPassword: (email) => req('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
   resetPassword: (token, password) => req('/auth/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
