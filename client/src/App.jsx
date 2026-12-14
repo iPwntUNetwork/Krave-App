@@ -2,11 +2,13 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { api, getPreviewAuthFallback, getRuntimeConfig, getToken, setToken } from './api';
 
-const MELBOURNE_SUBURBS = [
-  'Melbourne CBD', 'Fitzroy', 'Collingwood', 'Brunswick', 'Carlton', 'Richmond',
-  'South Yarra', 'Prahran', 'St Kilda', 'Footscray', 'Northcote', 'Hawthorn',
-  'Docklands', 'Southbank', 'Cremorne', 'Abbotsford', 'Balaclava', 'Elwood',
-  'Brighton', 'Caulfield', 'Clayton', 'Box Hill', 'Doncaster', 'Werribee',
+const AU_SUBURBS = [
+  'Melbourne CBD', 'Fitzroy', 'St Kilda', 'Brunswick', 'Richmond', 'South Yarra',
+  'Sydney CBD', 'Surry Hills', 'Bondi', 'Newtown', 'Parramatta', 'Manly',
+  'Brisbane CBD', 'Fortitude Valley', 'South Bank', 'West End', 'Newstead',
+  'Perth CBD', 'Northbridge', 'Fremantle', 'Scarborough',
+  'Adelaide CBD', 'Glenelg', 'North Adelaide',
+  'Canberra CBD', 'Braddon', 'Hobart', 'Sandy Bay', 'Darwin', 'Nightcliff',
 ];
 
 
@@ -99,6 +101,17 @@ function fileToDataUrl(file) {
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
     img.src = url;
   });
+}
+
+// Human-readable time until an ISO timestamp (for the daily swipe reset).
+function timeLeft(iso) {
+  if (!iso) return '';
+  const ms = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const mins = Math.ceil(ms / 60000);
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return hours > 0 ? `${hours}h ${rest}m` : `${rest}m`;
 }
 
 // ---------------- Legal ----------------
@@ -485,12 +498,12 @@ function AuthScreen({ onAuth }) {
     <div className="auth-screen">
       <div className="auth-glow" aria-hidden="true" />
       <div className="auth-hero">
-        <div className="hero-badge">🔥 Australia&rsquo;s newest dating app</div>
+        <div className="hero-badge">🔥 New matches every day</div>
         <img src="/banner.png" alt="KRAVE — Hookups, Party, Play" className="auth-banner" />
       </div>
       <div className="landing">
         <h1 className="landing-title">Meet someone<br /><span className="text-gradient">worth staying in for.</span></h1>
-        <p className="landing-sub">Swipe through real people near you, match instantly, and turn a spark into plans tonight. Free, 18+, and built for Australia.</p>
+        <p className="landing-sub">Swipe through real people near you, match instantly, and turn a spark into plans tonight. Free, 18+, and built for real connections.</p>
         <div className="landing-points">
           <div className="landing-point"><span className="lp-icon">🧭</span><strong>Nearby</strong><small>Real people in your suburb</small></div>
           <div className="landing-point"><span className="lp-icon">💬</span><strong>Instant chat</strong><small>No waiting around</small></div>
@@ -499,7 +512,7 @@ function AuthScreen({ onAuth }) {
         <div className="landing-cta-row">
           <span className="landing-pill">Free to join</span>
           <span className="landing-pill">18+ only</span>
-          <span className="landing-pill">Australia</span>
+          <span className="landing-pill">Swipe &amp; match</span>
         </div>
         <p className="landing-install">📱 <strong>Install:</strong> tap Share → “Add to Home Screen” (iPhone) or menu → “Install app” (Android).</p>
       </div>
@@ -545,20 +558,19 @@ function AuthScreen({ onAuth }) {
                 <input
                   value={form.city}
                   onChange={(e) => set('city', e.target.value)}
-                  placeholder="e.g. Fitzroy, Melbourne"
+                  placeholder="e.g. Suburb or city"
                   maxLength={80}
-                  list="melbourne-suburbs"
+                  list="au-suburbs"
                   autoComplete="address-level2"
                 />
-                <datalist id="melbourne-suburbs">
-                  {MELBOURNE_SUBURBS.map((name) => <option key={name} value={name} />)}
+                <datalist id="au-suburbs">
+                  {AU_SUBURBS.map((name) => <option key={name} value={name} />)}
                 </datalist>
               </label>
               <button type="button" className="btn-ghost btn-small" onClick={() => detectLocation()} disabled={locating}>
                 {locating ? '📍 Finding your location…' : '📍 Use my current location'}
               </button>
               {geoNote && <div className="geo-status">{geoNote}</div>}
-              <p className="auth-note auth-melbourne">Launching in Melbourne first — more of Australia soon.</p>
               <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="3" placeholder="Tell people a bit about yourself…" /></label>
               <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
             </>
@@ -607,6 +619,26 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
   const [leaving, setLeaving] = useState(null);
   const [error, setError] = useState('');
   const [safetyFor, setSafetyFor] = useState(null);
+  const [quota, setQuota] = useState(() => ({
+    limit: me?.swipe_limit || 25,
+    remaining: Number.isInteger(me?.swipes_remaining) ? me.swipes_remaining : null,
+    resetAt: me?.swipes_reset_at || null,
+  }));
+
+  useEffect(() => {
+    let cancelled = false;
+    api.me()
+      .then((m) => {
+        if (cancelled) return;
+        setQuota({
+          limit: m.swipe_limit || 25,
+          remaining: Number.isInteger(m.swipes_remaining) ? m.swipes_remaining : null,
+          resetAt: m.swipes_reset_at || null,
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -625,6 +657,10 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
 
   const swipe = (type) => {
     if (!top || leaving) return;
+    if (quota.remaining === 0) {
+      setError(`You've used all ${quota.limit} swipes for today${quota.resetAt ? ` — resets in ${timeLeft(quota.resetAt)}` : ''}.`);
+      return;
+    }
     const user = top;
     setLeaving(type === 'like' ? 'right' : 'left');
     setTimeout(async () => {
@@ -633,8 +669,16 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
       setDrag({ x: 0, active: false, startX: 0 });
       try {
         const res = await api.swipe(user.id, type);
+        if (res.swipes) {
+          setQuota({ limit: res.swipes.limit, remaining: res.swipes.remaining, resetAt: res.swipes.resetAt });
+        }
         if (res.matched && res.match) onMatch(res.match);
-      } catch { /* ignore */ }
+      } catch (e) {
+        if (e.code === 'SWIPE_LIMIT') {
+          setQuota((q) => ({ ...q, limit: e.data?.limit ?? q.limit, remaining: 0, resetAt: e.data?.resetAt ?? q.resetAt }));
+          setError(e.message);
+        }
+      }
     }, 260);
   };
 
@@ -663,7 +707,14 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
     <div className="discover">
       <div className="discover-head">
         <h2>Discover</h2>
-        <button className="btn-ghost btn-small" onClick={() => setShowFilters((s) => !s)}>⚙ Filters</button>
+        <div className="discover-tools">
+          {quota.remaining != null && (
+            <span className={`swipe-quota ${quota.remaining === 0 ? 'out' : quota.remaining <= 5 ? 'low' : ''}`}>
+              ⚡ {quota.remaining} left
+            </span>
+          )}
+          <button className="btn-ghost btn-small" onClick={() => setShowFilters((s) => !s)}>⚙ Filters</button>
+        </div>
       </div>
 
       {showFilters && (
@@ -679,6 +730,13 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
       )}
 
       {error && <div className="error">{error}</div>}
+
+      {quota.remaining === 0 && (
+        <div className="swipe-limit">
+          <strong>You&rsquo;re out of swipes for today</strong>
+          <span>{quota.limit} swipes every 24 hours{quota.resetAt ? ` — resets in ${timeLeft(quota.resetAt)}` : ''}. Come back tomorrow to keep matching.</span>
+        </div>
+      )}
 
       {loading ? (
         <div className="empty">Finding people near you…</div>
@@ -743,10 +801,10 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
             </div>
           </div>
           <div className="actions">
-            <button className="btn-pass" onClick={() => swipe('pass')} aria-label="Pass">✕</button>
-            <button className="btn-like" onClick={() => swipe('like')} aria-label="Like">♥</button>
+            <button className="btn-pass" onClick={() => swipe('pass')} disabled={quota.remaining === 0} aria-label="Pass">✕</button>
+            <button className="btn-like" onClick={() => swipe('like')} disabled={quota.remaining === 0} aria-label="Like">♥</button>
           </div>
-          <p className="hint">Drag the card or tap ♥ / ✕</p>
+          <p className="hint">{quota.remaining === 0 ? 'Swipe limit reached — resets in a few hours' : 'Drag the card or tap ♥ / ✕'}</p>
           {safetyFor && (
             <SafetySheet
               user={safetyFor}
@@ -1562,7 +1620,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
           <input
             value={form.city}
             onChange={(e) => set('city', e.target.value)}
-            placeholder="e.g. Fitzroy, Melbourne"
+            placeholder="e.g. Suburb or city"
             maxLength={80}
           />
         </label>

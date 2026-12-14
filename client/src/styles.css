@@ -1321,5 +1321,32 @@ input, select, textarea { font-family: inherit; }
 /* Profile location */
 .geo-status { margin: -2px 0 10px; font-size: 12px; color: #8fe3b0; }
 
-/* Melbourne launch note on signup */
-.auth-melbourne { margin: -6px 0 10px; text-align: center; font-size: 12px; opacity: 0.8; }
+/* ---------- swipe quota ---------- */
+.discover-tools { display: flex; align-items: center; gap: 8px; }
+.swipe-quota {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  color: #ffd9c7;
+  background: rgba(240, 80, 74, 0.14);
+  border: 1px solid rgba(240, 80, 74, 0.32);
+  white-space: nowrap;
+}
+.swipe-quota.low { color: #ffe3a3; background: rgba(230, 170, 40, 0.14); border-color: rgba(230, 170, 40, 0.4); }
+.swipe-quota.out { color: var(--muted); background: var(--surface-2); border-color: var(--border); }
+.swipe-limit {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(240, 80, 74, 0.08);
+  border: 1px solid rgba(240, 80, 74, 0.25);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.swipe-limit strong { color: #ffb4a2; }
+.swipe-limit span { color: var(--muted); }
+.actions button:disabled { opacity: 0.4; cursor: not-allowed; }

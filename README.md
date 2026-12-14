@@ -1,6 +1,6 @@
 # KRAVE — Hookups • Party • Play
 
-Location-based social app — profiles, photo galleries, nearby discovery, matching, real-time chat, and safety tools. Built for Australia, launching in Melbourne first.
+Location-based social app — profiles, photo galleries, nearby discovery, matching, real-time chat, and safety tools.
 
 **Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL bundled in the production Docker image** (SQLite only for local dev) · JWT + bcrypt · Docker
 
@@ -81,10 +81,6 @@ Google sign-in is currently **off**. To enable it:
 2. Add **Authorized JavaScript origins**: `https://krave.aetherkey.pro` (add `http://localhost:5173` for local dev). No redirect URI is needed for the ID-token button flow.
 3. Set `GOOGLE_CLIENT_ID=<your client id>` and `GOOGLE_AUTH_ENABLED=true` in `.env`, then run `docker compose up -d`.
 4. New Google users complete the 18+ age, gender, location and Terms step before their account is created.
-
-### Local-first launch
-
-KRAVE is Australia-wide, but signups are focused on the launch city for now. `MELBOURNE_ONLY=true` (default) rejects signups and profile updates outside Greater Melbourne and biases location lookups to Melbourne. Set `MELBOURNE_ONLY=false` to open it up to the rest of Australia.
 
 **Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 

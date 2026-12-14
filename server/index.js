@@ -21,6 +21,8 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 // Off by default; set GOOGLE_AUTH_ENABLED=true to bring back the Google button.
 const GOOGLE_AUTH_ENABLED = process.env.GOOGLE_AUTH_ENABLED === 'true';
 const googleClient = GOOGLE_AUTH_ENABLED && GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
+// Rolling 24-hour swipe allowance.
+const SWIPE_LIMIT = Math.max(1, parseInt(process.env.SWIPE_LIMIT || '25', 10) || 25);
 
 // Password recovery is a launch-critical production feature. Fail fast rather
 // than silently accepting requests when no delivery provider/sender is set.
@@ -284,22 +286,6 @@ async function sendResetEmail(toEmail, resetUrl) {
 
 // ---------- geocoding (OpenStreetMap Nominatim) ----------
 const NOMINATIM_URL = process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org';
-// Launch focus: only Melbourne metro locations are accepted. Set MELBOURNE_ONLY=false later.
-const MELBOURNE_ONLY = process.env.MELBOURNE_ONLY !== 'false';
-const MELBOURNE_BOUNDS = { minLat: -38.25, maxLat: -37.55, minLng: 144.55, maxLng: 145.55 };
-const MELBOURNE_ERROR = 'KRAVE is launching in Melbourne first — this location isn\'t available yet.';
-
-function outsideMelbourne(lat, lng) {
-  if (!MELBOURNE_ONLY || lat == null || lng == null) return null;
-  const la = Number(lat);
-  const ln = Number(lng);
-  if (!Number.isFinite(la) || !Number.isFinite(ln)) return null;
-  if (la < MELBOURNE_BOUNDS.minLat || la > MELBOURNE_BOUNDS.maxLat ||
-      ln < MELBOURNE_BOUNDS.minLng || ln > MELBOURNE_BOUNDS.maxLng) {
-    return MELBOURNE_ERROR;
-  }
-  return null;
-}
 
 const geocodeCache = new Map();
 let lastGeocodeAt = 0;
@@ -340,8 +326,6 @@ function geocodeFetch(path) {
   return run;
 }
 
-const MELBOURNE_VIEWBOX = '144.55,-37.55,145.55,-38.25';
-
 // Only accept town/suburb/city results, not POIs that happen to share a name
 // (e.g. "Sydney" matching "Sydney Road Community School" inside Melbourne).
 const SETTLEMENT_TYPES = new Set(['city', 'town', 'suburb', 'village', 'hamlet', 'neighbourhood', 'quarter', 'borough', 'municipality', 'locality', 'administrative']);
@@ -364,16 +348,8 @@ function toPlace(hit, fallback) {
 
 async function searchPlace(query) {
   const common = `format=jsonv2&addressdetails=1&countrycodes=au&q=${encodeURIComponent(query)}`;
-  if (MELBOURNE_ONLY) {
-    // Search strictly inside Greater Melbourne first.
-    const local = pickLocality(await geocodeFetch(`/search?${common}&limit=5&viewbox=${MELBOURNE_VIEWBOX}&bounded=1`));
-    if (local) return toPlace(local, query);
-    // Otherwise look Australia-wide so the caller can say "not available here yet".
-    const anywhere = pickLocality(await geocodeFetch(`/search?${common}&limit=1`));
-    return anywhere ? toPlace(anywhere, query) : null;
-  }
-  const data = await geocodeFetch(`/search?${common}&limit=1`);
-  const hit = pickLocality(data) || (Array.isArray(data) ? data[0] : null);
+  const data = await geocodeFetch(`/search?${common}&limit=5`);
+  const hit = pickLocality(data);
   return hit ? toPlace(hit, query) : null;
 }
 
@@ -389,7 +365,7 @@ async function reversePlace(lat, lng) {
   };
 }
 
-// Resolve a signup/profile location to coordinates and enforce the Melbourne launch area.
+// Resolve a signup/profile location to coordinates. Open Australia-wide.
 async function resolveLocation({ lat, lng, city }) {
   let la = lat != null && lat !== '' ? Number(lat) : null;
   let ln = lng != null && lng !== '' ? Number(lng) : null;
@@ -416,9 +392,7 @@ async function resolveLocation({ lat, lng, city }) {
     } catch { /* coordinates are enough */ }
   }
 
-  const err = outsideMelbourne(la, ln);
-  if (err) return { error: err };
-  return { lat: la, lng: ln, city: label || 'Melbourne' };
+  return { lat: la, lng: ln, city: label || '' };
 }
 
 // ---------- auth routes ----------
@@ -692,7 +666,7 @@ app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
   // only outside production and is enabled in the frontend from this flag.
-  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '', melbourneOnly: MELBOURNE_ONLY });
+  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '' });
 });
 
 app.get('/api/health', ah(async (req, res) => {
@@ -711,7 +685,18 @@ app.get('/api/me', auth, ah(async (req, res) => {
      AND NOT EXISTS (SELECT 1 FROM likes WHERE from_user = ? AND to_user = l.from_user)`,
     [me.id, me.id]
   );
-  res.json({ ...(await publicUser(me)), email: me.email, lat: me.lat, lng: me.lng, incoming_likes: Number(incoming.c) });
+  const swipes = await swipeQuota(me.id);
+  res.json({
+    ...(await publicUser(me)),
+    email: me.email,
+    lat: me.lat,
+    lng: me.lng,
+    incoming_likes: Number(incoming.c),
+    swipe_limit: swipes.limit,
+    swipes_used: swipes.used,
+    swipes_remaining: swipes.remaining,
+    swipes_reset_at: swipes.resetAt,
+  });
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
@@ -742,9 +727,6 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
     nextLat = loc.lat;
     nextLng = loc.lng;
     nextCity = loc.city;
-  } else {
-    const err = outsideMelbourne(nextLat, nextLng);
-    if (err) return res.status(400).json({ error: err });
   }
 
   await db.run(
@@ -781,8 +763,6 @@ app.get('/api/geocode', auth, geocodeLimiter, ah(async (req, res) => {
   try {
     const place = await searchPlace(q);
     if (!place) return res.status(404).json({ error: 'Location not found — try a nearby suburb' });
-    const notMelbourne = outsideMelbourne(place.lat, place.lng);
-    if (notMelbourne) return res.status(404).json({ error: notMelbourne });
     res.json(place);
   } catch (e) {
     console.error('[geocode]', e.message);
@@ -796,8 +776,6 @@ app.get('/api/geocode/reverse', auth, geocodeLimiter, ah(async (req, res) => {
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
     return res.status(400).json({ error: 'Invalid coordinates' });
   }
-  const notMelbourne = outsideMelbourne(lat, lng);
-  if (notMelbourne) return res.status(400).json({ error: notMelbourne });
   try {
     const place = await reversePlace(lat, lng);
     if (!place) return res.status(404).json({ error: 'Could not find your suburb' });
@@ -847,6 +825,37 @@ app.get('/api/discover', auth, ah(async (req, res) => {
   res.json(result.filter((u) => u.distance_km == null || u.distance_km <= maxDistance));
 }));
 
+async function swipeQuota(userId) {
+  const row = await db.get(
+    "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM likes WHERE from_user = ? AND created_at > datetime('now', '-24 hours')",
+    [userId]
+  );
+  const used = Number(row && row.c) || 0;
+  let resetAt = null;
+  if (used > 0 && row.oldest) {
+    let raw;
+    if (row.oldest instanceof Date) {
+      raw = row.oldest;
+    } else {
+      let s = String(row.oldest);
+      if (!/[zZ]$/.test(s) && !/[+-]\d{2}:?\d{2}$/.test(s)) s = s.replace(' ', 'T') + 'Z';
+      raw = new Date(s);
+    }
+    if (!Number.isNaN(raw.getTime())) resetAt = new Date(raw.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  }
+  return { limit: SWIPE_LIMIT, used, remaining: Math.max(0, SWIPE_LIMIT - used), resetAt };
+}
+
+function formatSwipeReset(resetAt) {
+  if (!resetAt) return 'later today';
+  const ms = new Date(resetAt).getTime() - Date.now();
+  if (ms <= 0) return 'now';
+  const mins = Math.ceil(ms / 60000);
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return hours > 0 ? `${hours}h ${rest}m` : `${rest}m`;
+}
+
 app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   const { userId, type } = req.body || {};
   if (!['like', 'pass'].includes(type)) return res.status(400).json({ error: 'Invalid swipe type' });
@@ -854,6 +863,19 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   if (!target) return res.status(404).json({ error: 'User not found' });
   if (target.id === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself' });
   if ((await blockedIds(req.user.id)).has(target.id)) return res.status(403).json({ error: 'You have blocked this user' });
+
+  // Changing an earlier swipe shouldn't cost another swipe.
+  const existing = await db.get('SELECT id FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, target.id]);
+  if (!existing) {
+    const quota = await swipeQuota(req.user.id);
+    if (quota.remaining <= 0) {
+      return res.status(429).json({
+        error: `You've used all ${quota.limit} swipes for today — resets in ${formatSwipeReset(quota.resetAt)}.`,
+        code: 'SWIPE_LIMIT',
+        ...quota,
+      });
+    }
+  }
 
   await db.run('INSERT OR REPLACE INTO likes (from_user, to_user, type) VALUES (?, ?, ?)', [req.user.id, target.id, type]);
 
@@ -869,7 +891,7 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     io.to(`user:${target.id}`).emit('match:new', await publicUser(me));
   }
-  res.json({ matched, match: matched ? await publicUser(target) : null });
+  res.json({ matched, match: matched ? await publicUser(target) : null, swipes: await swipeQuota(req.user.id) });
 }));
 
 // ---------- matches ----------

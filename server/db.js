@@ -165,6 +165,7 @@ function createPostgres() {
       'INSERT INTO likes (from_user, to_user, type) VALUES ($1, $2, $3) ON CONFLICT (from_user, to_user) DO UPDATE SET type = EXCLUDED.type');
     out = out.replace(/INSERT OR IGNORE INTO blocks \(blocker_id, blocked_id\) VALUES \(\$\d+, \$\d+\)/i,
       'INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT (blocker_id, blocked_id) DO NOTHING');
+    out = out.replace(/datetime\('now',\s*'-24 hours'\)/gi, "now() - interval '24 hours'");
     out = out.replace(/datetime\('now'\)/gi, 'now()');
     return out;
   }
