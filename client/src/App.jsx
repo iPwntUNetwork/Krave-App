@@ -1341,6 +1341,8 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [geoStatus, setGeoStatus] = useState('');
   const fileRef = useRef(null);
 
   const pickPhoto = async (e) => {
@@ -1385,16 +1387,30 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const onCity = (name) => {
-    const c = CITIES.find((x) => x.name === name);
-    setForm((f) => ({ ...f, city: name, lat: c ? c.lat : f.lat, lng: c ? c.lng : f.lng }));
-  };
-
   const useMyLocation = () => {
     if (!navigator.geolocation) return alert('Geolocation is not supported on this device');
+    setLocating(true);
+    setGeoStatus('');
     navigator.geolocation.getCurrentPosition(
-      (pos) => setForm((f) => ({ ...f, lat: pos.coords.latitude.toFixed(5), lng: pos.coords.longitude.toFixed(5), city: f.city || 'Current location' })),
-      () => alert('Could not get your location')
+      async (pos) => {
+        const lat = pos.coords.latitude.toFixed(5);
+        const lng = pos.coords.longitude.toFixed(5);
+        let city = 'Current location';
+        try {
+          const place = await api.reverseGeocode(lat, lng);
+          if (place && place.label) city = place.label;
+        } catch { /* coordinates are still usable */ }
+        setForm((f) => ({ ...f, lat, lng, city }));
+        setGeoStatus(`Location set to ${city}. Save your profile to keep it.`);
+        setLocating(false);
+      },
+      (err) => {
+        setLocating(false);
+        alert(err && err.code === 1
+          ? 'Location permission was denied. Allow location access in your browser settings and try again.'
+          : 'Could not get your location. Check that location services are on and try again.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
     );
   };
 
@@ -1483,13 +1499,17 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
           </select>
         </label>
         <label>Suburb / city
-          <select value={form.city} onChange={(e) => onCity(e.target.value)}>
-            <option value="">Select…</option>
-            {CITIES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-            {form.city && !CITIES.some((c) => c.name === form.city) && <option value={form.city}>{form.city}</option>}
-          </select>
+          <input
+            value={form.city}
+            onChange={(e) => set('city', e.target.value)}
+            placeholder="e.g. Fitzroy, Melbourne"
+            maxLength={80}
+          />
         </label>
-        <button type="button" className="btn-ghost btn-small" onClick={useMyLocation}>📍 Use my current location</button>
+        <button type="button" className="btn-ghost btn-small" onClick={useMyLocation} disabled={locating}>
+          {locating ? '📍 Finding your location…' : '📍 Use my current location'}
+        </button>
+        {geoStatus && <div className="geo-status">{geoStatus}</div>}
         <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="4" placeholder="Tell people a bit about yourself…" /></label>
         <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
         {error && <div className="error">{error}</div>}

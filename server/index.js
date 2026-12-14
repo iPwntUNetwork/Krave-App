@@ -130,6 +130,7 @@ function rateLimit({ windowMs = 60_000, max = 60, key = (req) => req.ip, message
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30, message: 'Too many attempts — try again in a few minutes.' });
 const supportLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, message: 'Too many support requests. Please try again later.' });
 const writeLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+const geocodeLimiter = rateLimit({ windowMs: 60_000, max: 30, message: 'Too many location lookups — try again in a minute.' });
 
 // ---------- static assets ----------
 app.use('/avatars', express.static(path.join(__dirname, 'public', 'avatars'), { maxAge: '7d' }));
@@ -277,6 +278,69 @@ async function sendResetEmail(toEmail, resetUrl) {
   } catch (e) {
     console.error('[password-reset] email error:', e.message);
   }
+}
+
+// ---------- geocoding (OpenStreetMap Nominatim) ----------
+const NOMINATIM_URL = process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org';
+const geocodeCache = new Map();
+let lastGeocodeAt = 0;
+let geocodeQueue = Promise.resolve();
+
+function geocodeLabel(data) {
+  const a = (data && data.address) || {};
+  const locality = a.suburb || a.neighbourhood || a.city_district || a.town || a.village || a.city || a.municipality || a.county || a.state_district;
+  const region = a.state || a.region;
+  const label = [locality, region].filter(Boolean).join(', ');
+  if (label) return label;
+  const display = String((data && data.display_name) || (data && data.name) || '').trim();
+  return display ? display.split(',').slice(0, 2).join(',').trim() : '';
+}
+
+function geocodeFetch(path) {
+  const run = geocodeQueue.then(async () => {
+    const cached = geocodeCache.get(path);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    // Nominatim's usage policy allows at most one request per second.
+    const wait = Math.max(0, 1100 - (Date.now() - lastGeocodeAt));
+    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
+    lastGeocodeAt = Date.now();
+    const res = await fetch(`${NOMINATIM_URL}${path}`, {
+      headers: {
+        'User-Agent': 'KRAVE/1.0 (+https://krave.aetherkey.pro)',
+        'Accept-Language': 'en',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error(`Geocoder returned ${res.status}`);
+    const data = await res.json();
+    if (geocodeCache.size > 1000) geocodeCache.clear();
+    geocodeCache.set(path, { value: data, expires: Date.now() + 24 * 60 * 60 * 1000 });
+    return data;
+  });
+  geocodeQueue = run.catch(() => {});
+  return run;
+}
+
+async function searchPlace(query) {
+  const data = await geocodeFetch(`/search?format=jsonv2&addressdetails=1&limit=1&q=${encodeURIComponent(query)}`);
+  const hit = Array.isArray(data) ? data[0] : null;
+  if (!hit) return null;
+  const lat = Number(hit.lat);
+  const lng = Number(hit.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return { label: geocodeLabel(hit) || query, lat, lng };
+}
+
+async function reversePlace(lat, lng) {
+  const data = await geocodeFetch(`/reverse?format=jsonv2&addressdetails=1&zoom=14&lat=${lat}&lon=${lng}`);
+  if (!data || data.error) return null;
+  const rlat = Number(data.lat);
+  const rlng = Number(data.lon);
+  return {
+    label: geocodeLabel(data) || 'Current location',
+    lat: Number.isFinite(rlat) ? rlat : lat,
+    lng: Number.isFinite(rlng) ? rlng : lng,
+  };
 }
 
 // ---------- auth routes ----------
@@ -574,6 +638,27 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
     const a = Number(age);
     if (!Number.isInteger(a) || a < 18 || a > 99) return res.status(400).json({ error: 'Age must be an integer between 18 and 99' });
   }
+  if ((lat != null && lat !== '' && !Number.isFinite(Number(lat))) || (lng != null && lng !== '' && !Number.isFinite(Number(lng)))) {
+    return res.status(400).json({ error: 'Invalid coordinates' });
+  }
+
+  const nextCity = city != null ? String(city).trim().slice(0, 80) : me.city;
+  let nextLat = lat != null && lat !== '' ? Number(lat) : me.lat;
+  let nextLng = lng != null && lng !== '' ? Number(lng) : me.lng;
+  const cityChanged = city != null && nextCity !== String(me.city || '').trim();
+  const coordsChanged =
+    (lat != null && lat !== '' && Number(lat) !== Number(me.lat)) ||
+    (lng != null && lng !== '' && Number(lng) !== Number(me.lng));
+  // Typed a new location without using GPS? Resolve it so distance search still works.
+  if (cityChanged && !coordsChanged && nextCity) {
+    try {
+      const place = await searchPlace(nextCity);
+      if (place) { nextLat = place.lat; nextLng = place.lng; }
+    } catch (e) {
+      console.error('[geocode] profile save:', e.message);
+    }
+  }
+
   await db.run(
     `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?
      WHERE id = ?`,
@@ -583,9 +668,9 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
       gender ?? me.gender,
       bio ?? me.bio,
       JSON.stringify(Array.isArray(interests) ? interests : JSON.parse(me.interests || '[]')),
-      lat != null ? parseFloat(lat) : me.lat,
-      lng != null ? parseFloat(lng) : me.lng,
-      city ?? me.city,
+      nextLat,
+      nextLng,
+      nextCity,
       avatar_url ?? me.avatar_url,
       show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : (me.show_me || 'everyone'),
       me.id,
@@ -599,6 +684,36 @@ app.get('/api/users/:id', auth, ah(async (req, res) => {
   const u = await db.get('SELECT * FROM users WHERE id = ?', [parseInt(req.params.id)]);
   if (!u) return res.status(404).json({ error: 'User not found' });
   res.json(await publicUser(u));
+}));
+
+// ---------- location lookup (free-text city + GPS) ----------
+app.get('/api/geocode', auth, geocodeLimiter, ah(async (req, res) => {
+  const q = String(req.query.q || '').trim();
+  if (q.length < 2 || q.length > 120) return res.status(400).json({ error: 'Enter a town or suburb to look up' });
+  try {
+    const place = await searchPlace(q);
+    if (!place) return res.status(404).json({ error: 'Location not found — try a nearby town or suburb' });
+    res.json(place);
+  } catch (e) {
+    console.error('[geocode]', e.message);
+    res.status(502).json({ error: 'Location lookup is unavailable right now' });
+  }
+}));
+
+app.get('/api/geocode/reverse', auth, geocodeLimiter, ah(async (req, res) => {
+  const lat = Number(req.query.lat);
+  const lng = Number(req.query.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(400).json({ error: 'Invalid coordinates' });
+  }
+  try {
+    const place = await reversePlace(lat, lng);
+    if (!place) return res.status(404).json({ error: 'Could not find your suburb' });
+    res.json(place);
+  } catch (e) {
+    console.error('[geocode]', e.message);
+    res.status(502).json({ error: 'Location lookup is unavailable right now' });
+  }
 }));
 
 // ---------- discovery & swiping ----------

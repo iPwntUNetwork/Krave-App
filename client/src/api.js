@@ -94,6 +94,8 @@ export const api = {
   matches: () => req('/matches'),
   conversation: (userId) => req(`/messages/${userId}`),
   user: (id) => req(`/users/${id}`),
+  geocode: (q) => req('/geocode?q=' + encodeURIComponent(q)),
+  reverseGeocode: (lat, lng) => req(`/geocode/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`),
   uploadPhoto: (dataUrl) => req('/me/photos', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
   deletePhoto: (url) => req('/me/photos', { method: 'DELETE', body: JSON.stringify({ url }) }),
   reorderPhotos: (order) => req('/me/photos', { method: 'PUT', body: JSON.stringify({ order }) }),
