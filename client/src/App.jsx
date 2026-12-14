@@ -349,12 +349,15 @@ function AuthScreen({ onAuth }) {
         const lat = pos.coords.latitude.toFixed(5);
         const lng = pos.coords.longitude.toFixed(5);
         let label = '';
+        let geoError = '';
         try {
           const place = await api.reverseGeocode(lat, lng);
           if (place && place.label) label = place.label;
-        } catch { /* coordinates still work */ }
+        } catch (err) {
+          geoError = err && err.message ? err.message : '';
+        }
         setForm((f) => ({ ...f, lat, lng, city: label || f.city }));
-        setGeoNote(label ? `Using ${label}.` : 'Location added — type your suburb if it looks wrong.');
+        setGeoNote(geoError || (label ? `Using ${label}.` : 'Location added — type your suburb if it looks wrong.'));
         setLocating(false);
       },
       (err) => {
@@ -380,7 +383,7 @@ function AuthScreen({ onAuth }) {
 
   const locationPayload = () => {
     const city = form.city.trim();
-    if (!city && !form.lat) throw new Error('Add your Melbourne suburb so we can show you people nearby');
+    if (!city && !form.lat) throw new Error('Add your suburb so we can show you people nearby');
     return { city, lat: form.lat || undefined, lng: form.lng || undefined };
   };
 
@@ -482,12 +485,12 @@ function AuthScreen({ onAuth }) {
     <div className="auth-screen">
       <div className="auth-glow" aria-hidden="true" />
       <div className="auth-hero">
-        <div className="hero-badge">🔥 Melbourne&rsquo;s newest dating app</div>
+        <div className="hero-badge">🔥 Australia&rsquo;s newest dating app</div>
         <img src="/banner.png" alt="KRAVE — Hookups, Party, Play" className="auth-banner" />
       </div>
       <div className="landing">
         <h1 className="landing-title">Meet someone<br /><span className="text-gradient">worth staying in for.</span></h1>
-        <p className="landing-sub">Swipe through real people near you, match instantly, and turn a spark into plans tonight. Free, 18+, and made for Melbourne.</p>
+        <p className="landing-sub">Swipe through real people near you, match instantly, and turn a spark into plans tonight. Free, 18+, and built for Australia.</p>
         <div className="landing-points">
           <div className="landing-point"><span className="lp-icon">🧭</span><strong>Nearby</strong><small>Real people in your suburb</small></div>
           <div className="landing-point"><span className="lp-icon">💬</span><strong>Instant chat</strong><small>No waiting around</small></div>
@@ -496,7 +499,7 @@ function AuthScreen({ onAuth }) {
         <div className="landing-cta-row">
           <span className="landing-pill">Free to join</span>
           <span className="landing-pill">18+ only</span>
-          <span className="landing-pill">Melbourne</span>
+          <span className="landing-pill">Australia</span>
         </div>
         <p className="landing-install">📱 <strong>Install:</strong> tap Share → “Add to Home Screen” (iPhone) or menu → “Install app” (Android).</p>
       </div>
@@ -538,11 +541,11 @@ function AuthScreen({ onAuth }) {
             <option value="nonbinary">Non-binary people</option>
           </select>
         </label>
-        <label>Melbourne suburb
+        <label>Your suburb
                 <input
                   value={form.city}
                   onChange={(e) => set('city', e.target.value)}
-                  placeholder="e.g. Fitzroy"
+                  placeholder="e.g. Fitzroy, Melbourne"
                   maxLength={80}
                   list="melbourne-suburbs"
                   autoComplete="address-level2"
@@ -555,7 +558,7 @@ function AuthScreen({ onAuth }) {
                 {locating ? '📍 Finding your location…' : '📍 Use my current location'}
               </button>
               {geoNote && <div className="geo-status">{geoNote}</div>}
-              <p className="auth-note auth-melbourne">KRAVE is Melbourne-only for now.</p>
+              <p className="auth-note auth-melbourne">Launching in Melbourne first — more of Australia soon.</p>
               <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="3" placeholder="Tell people a bit about yourself…" /></label>
               <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
             </>

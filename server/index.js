@@ -287,7 +287,7 @@ const NOMINATIM_URL = process.env.NOMINATIM_URL || 'https://nominatim.openstreet
 // Launch focus: only Melbourne metro locations are accepted. Set MELBOURNE_ONLY=false later.
 const MELBOURNE_ONLY = process.env.MELBOURNE_ONLY !== 'false';
 const MELBOURNE_BOUNDS = { minLat: -38.25, maxLat: -37.55, minLng: 144.55, maxLng: 145.55 };
-const MELBOURNE_ERROR = 'KRAVE is Melbourne-only for now — your location looks outside Greater Melbourne.';
+const MELBOURNE_ERROR = 'KRAVE is launching in Melbourne first — this location isn\'t available yet.';
 
 function outsideMelbourne(lat, lng) {
   if (!MELBOURNE_ONLY || lat == null || lng == null) return null;
@@ -340,15 +340,41 @@ function geocodeFetch(path) {
   return run;
 }
 
-async function searchPlace(query) {
-  const bias = MELBOURNE_ONLY ? '&countrycodes=au&viewbox=144.55,-37.55,145.55,-38.25&bounded=0' : '';
-  const data = await geocodeFetch(`/search?format=jsonv2&addressdetails=1&limit=1${bias}&q=${encodeURIComponent(query)}`);
-  const hit = Array.isArray(data) ? data[0] : null;
-  if (!hit) return null;
+const MELBOURNE_VIEWBOX = '144.55,-37.55,145.55,-38.25';
+
+// Only accept town/suburb/city results, not POIs that happen to share a name
+// (e.g. "Sydney" matching "Sydney Road Community School" inside Melbourne).
+const SETTLEMENT_TYPES = new Set(['city', 'town', 'suburb', 'village', 'hamlet', 'neighbourhood', 'quarter', 'borough', 'municipality', 'locality', 'administrative']);
+
+function pickLocality(data) {
+  if (!Array.isArray(data)) return null;
+  return data.find((hit) => {
+    if (!hit) return false;
+    const isSettlement = hit.category === 'place' || (hit.category === 'boundary' && hit.type === 'administrative');
+    return isSettlement && (!hit.addresstype || SETTLEMENT_TYPES.has(hit.addresstype));
+  }) || null;
+}
+
+function toPlace(hit, fallback) {
   const lat = Number(hit.lat);
   const lng = Number(hit.lon);
   if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  return { label: geocodeLabel(hit) || query, lat, lng };
+  return { label: geocodeLabel(hit) || fallback, lat, lng };
+}
+
+async function searchPlace(query) {
+  const common = `format=jsonv2&addressdetails=1&countrycodes=au&q=${encodeURIComponent(query)}`;
+  if (MELBOURNE_ONLY) {
+    // Search strictly inside Greater Melbourne first.
+    const local = pickLocality(await geocodeFetch(`/search?${common}&limit=5&viewbox=${MELBOURNE_VIEWBOX}&bounded=1`));
+    if (local) return toPlace(local, query);
+    // Otherwise look Australia-wide so the caller can say "not available here yet".
+    const anywhere = pickLocality(await geocodeFetch(`/search?${common}&limit=1`));
+    return anywhere ? toPlace(anywhere, query) : null;
+  }
+  const data = await geocodeFetch(`/search?${common}&limit=1`);
+  const hit = pickLocality(data) || (Array.isArray(data) ? data[0] : null);
+  return hit ? toPlace(hit, query) : null;
 }
 
 async function reversePlace(lat, lng) {
@@ -370,10 +396,10 @@ async function resolveLocation({ lat, lng, city }) {
   let label = city != null ? String(city).trim().slice(0, 80) : '';
 
   if (!Number.isFinite(la) || !Number.isFinite(ln)) {
-    if (!label) return { error: 'Add your Melbourne suburb so we can show you people nearby' };
+    if (!label) return { error: 'Add your suburb so we can show you people nearby' };
     try {
       const place = await searchPlace(label);
-      if (!place) return { error: 'We could not find that location — try a Melbourne suburb like Fitzroy or St Kilda' };
+      if (!place) return { error: 'We could not find that location — try a nearby suburb' };
       la = place.lat;
       ln = place.lng;
       if (!label || label === 'Current location') label = place.label;
@@ -704,7 +730,7 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   let nextCity = city != null ? String(city).trim().slice(0, 80) : me.city;
   let nextLat = lat != null && lat !== '' ? Number(lat) : me.lat;
   let nextLng = lng != null && lng !== '' ? Number(lng) : me.lng;
-  if (!nextCity) return res.status(400).json({ error: 'Add your Melbourne suburb so we can show you people nearby' });
+  if (!nextCity) return res.status(400).json({ error: 'Add your suburb so we can show you people nearby' });
   const cityChanged = city != null && nextCity !== String(me.city || '').trim();
   const coordsChanged =
     (lat != null && lat !== '' && Number(lat) !== Number(me.lat)) ||
@@ -754,7 +780,7 @@ app.get('/api/geocode', auth, geocodeLimiter, ah(async (req, res) => {
   if (q.length < 2 || q.length > 120) return res.status(400).json({ error: 'Enter a town or suburb to look up' });
   try {
     const place = await searchPlace(q);
-    if (!place) return res.status(404).json({ error: 'Location not found — try a Melbourne suburb' });
+    if (!place) return res.status(404).json({ error: 'Location not found — try a nearby suburb' });
     const notMelbourne = outsideMelbourne(place.lat, place.lng);
     if (notMelbourne) return res.status(404).json({ error: notMelbourne });
     res.json(place);
