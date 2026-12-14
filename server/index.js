@@ -103,8 +103,14 @@ app.use((req, res, next) => {
 });
 
 // ---------- tiny in-memory rate limiter (no extra deps) ----------
-const buckets = new Map();
 function rateLimit({ windowMs = 60_000, max = 60, key = (req) => req.ip, message = 'Too many requests, slow down.' } = {}) {
+  // Each limiter keeps its own buckets; sharing one map made unrelated routes
+  // consume each other's quotas (e.g. photo uploads exhausting support requests).
+  const buckets = new Map();
+  setInterval(() => {
+    const now = Date.now();
+    for (const [k, b] of buckets) if (now > b.reset) buckets.delete(k);
+  }, 60_000).unref();
   return (req, res, next) => {
     const k = key(req);
     const now = Date.now();
@@ -116,10 +122,6 @@ function rateLimit({ windowMs = 60_000, max = 60, key = (req) => req.ip, message
     next();
   };
 }
-setInterval(() => {
-  const now = Date.now();
-  for (const [k, b] of buckets) if (now > b.reset) buckets.delete(k);
-}, 60_000).unref();
 
 const authLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30, message: 'Too many attempts — try again in a few minutes.' });
 const supportLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, message: 'Too many support requests. Please try again later.' });
@@ -459,7 +461,7 @@ app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
   // only outside production and is enabled in the frontend from this flag.
-  res.json({ previewAuthFallback: !IS_PROD });
+  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS });
 });
 
 app.get('/api/health', ah(async (req, res) => {

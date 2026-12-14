@@ -16,6 +16,9 @@ services:
       SEED_ON_EMPTY: ${SEED_ON_EMPTY:-false}
       UPLOADS_DIR: /data/uploads
       PGDATA: /data/postgres
+      DATA_DIR: ${DATA_DIR:-/data}
+      MAX_PHOTOS: ${MAX_PHOTOS:-6}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       APP_URL: ${APP_URL:-https://krave.aetherkey.pro}

@@ -2,15 +2,17 @@ const API = '/api';
 // Arena's embedded preview proxy can strip Authorization/cookies. Ask the
 // server whether its dev-only query-token fallback is enabled so tokens are
 // never put in URLs in production, regardless of the public hostname.
-let previewAuthFallbackPromise;
-export function getPreviewAuthFallback() {
-  if (!previewAuthFallbackPromise) {
-    previewAuthFallbackPromise = fetch(`${API}/runtime-config`, { cache: 'no-store' })
+let runtimeConfigPromise;
+export function getRuntimeConfig() {
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = fetch(`${API}/runtime-config`, { cache: 'no-store' })
       .then((res) => res.ok ? res.json() : {})
-      .then((config) => config.previewAuthFallback === true)
-      .catch(() => false);
+      .catch(() => ({}));
   }
-  return previewAuthFallbackPromise;
+  return runtimeConfigPromise;
+}
+export function getPreviewAuthFallback() {
+  return getRuntimeConfig().then((config) => config.previewAuthFallback === true);
 }
 
 // localStorage can be unavailable (sandboxed iframe preview, private mode).

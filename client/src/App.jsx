@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
-import { api, getPreviewAuthFallback, getToken, setToken } from './api';
+import { api, getPreviewAuthFallback, getRuntimeConfig, getToken, setToken } from './api';
 
 const CITIES = [
   { name: 'Melbourne CBD', lat: -37.8136, lng: 144.9631 },
@@ -1151,6 +1151,7 @@ function ChatScreen({ userId, socket, onBack }) {
 // ---------------- Profile ----------------
 function ProfileScreen({ me, onUpdate, onLogout }) {
   const [legal, setLegal] = useState(null);
+  const [maxPhotos, setMaxPhotos] = useState(6);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminReports, setAdminReports] = useState([]);
   const [adminError, setAdminError] = useState('');
@@ -1159,6 +1160,9 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
   const [adminPhotosLoading, setAdminPhotosLoading] = useState(false);
   const [adminSupportRequests, setAdminSupportRequests] = useState([]);
   const [supportOpen, setSupportOpen] = useState(false);
+  useEffect(() => {
+    getRuntimeConfig().then((c) => { if (Number(c.maxPhotos) > 0) setMaxPhotos(Number(c.maxPhotos)); });
+  }, []);
   useEffect(() => {
     Promise.all([api.adminReports(), api.adminSupportRequests()])
       .then(([reports, requests]) => { setIsAdmin(true); setAdminReports(reports); setAdminSupportRequests(requests); })
@@ -1314,7 +1318,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
       <div className="gallery-section">
         <div className="gallery-head">
           <span>Photos</span>
-          <span className="gallery-count">{(me.photos || []).length}/6</span>
+          <span className="gallery-count">{(me.photos || []).length}/{maxPhotos}</span>
         </div>
         {!(me.photos || []).length && (
           <div className="photo-nudge">Add a photo — profiles with photos get far more matches 💘</div>
@@ -1330,7 +1334,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
               )}
             </div>
           ))}
-          {(me.photos || []).length < 6 && (
+          {(me.photos || []).length < maxPhotos && (
             <button className="gallery-add" onClick={() => fileRef.current?.click()} disabled={photoBusy}>
               {photoBusy ? '…' : '+'}
               <span>{photoBusy ? 'Uploading' : 'Add photo'}</span>
