@@ -312,7 +312,10 @@ async function publicUser(u, opts = {}) {
   };
   // Presence and the viewer's own "show me" preference are not public data.
   if (showPresence) out.last_active = isoTime(u.last_active);
-  if (isSelf) out.show_me = u.show_me || 'everyone';
+  if (isSelf) {
+    out.show_me = u.show_me || 'everyone';
+    out.is_hidden_from_discover = Boolean(u.is_hidden_from_discover);
+  }
   return out;
 }
 
@@ -948,6 +951,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
     [me.id, me.id]
   );
   const swipes = await swipeQuota(me.id);
+  const unmatchedMessages = await unmatchedMessageQuota(me.id);
   res.json({
     ...(await publicUser(me, { self: true })),
     email: me.email,
@@ -958,11 +962,13 @@ app.get('/api/me', auth, ah(async (req, res) => {
     swipes_used: swipes.used,
     swipes_remaining: swipes.remaining,
     swipes_reset_at: swipes.resetAt,
+    unmatched_messages_remaining: unmatchedMessages.remaining,
+    unmatched_messages_reset_at: unmatchedMessages.resetAt,
   });
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
-  const { name, age, gender, bio, interests, lat, lng, city, show_me } = req.body || {};
+  const { name, age, gender, bio, interests, lat, lng, city, show_me, is_hidden_from_discover } = req.body || {};
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
 
@@ -992,7 +998,7 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   }
 
   await db.run(
-    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?, is_hidden_from_discover = ?
      WHERE id = ?`,
     [
       name ?? me.name,
@@ -1005,6 +1011,7 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
       nextCity,
       safeMediaUrl(me.avatar_url),
       show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : (me.show_me || 'everyone'),
+      is_hidden_from_discover === true ? 1 : is_hidden_from_discover === false ? 0 : (me.is_hidden_from_discover ? 1 : 0),
       me.id,
     ]
   );
@@ -1079,7 +1086,7 @@ app.get('/api/discover', auth, ah(async (req, res) => {
   };
 
   const candidates = all.filter(
-    (u) => genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
+    (u) => !u.is_hidden_from_discover && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
   );
 
   const result = [];
@@ -1093,6 +1100,91 @@ app.get('/api/discover', auth, ah(async (req, res) => {
   result.sort((a, b) => (a.distance_km ?? 99999) - (b.distance_km ?? 99999));
   res.json(result.filter((u) => u.distance_km == null || u.distance_km <= maxDistance).slice(0, 100));
 }));
+
+// ---------- nearby browse ----------
+app.get('/api/nearby', auth, ah(async (req, res) => {
+  const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+  if (!me) return res.status(404).json({ error: 'User not found' });
+  if (me.lat == null || me.lng == null) return res.json([]);
+  const requestedDistance = Number.parseFloat(req.query.distance);
+  const maxDistance = Number.isFinite(requestedDistance) ? Math.min(500, Math.max(1, requestedDistance)) : 50;
+  const minAge = Number.parseInt(req.query.minAge, 10) || 18;
+  const maxAge = Number.parseInt(req.query.maxAge, 10) || 99;
+  const blocked = await blockedIds(me.id);
+  const actions = new Map((await db.all('SELECT to_user, type FROM likes WHERE from_user = ?', [me.id])).map((r) => [r.to_user, r.type]));
+  const matchedIds = new Set(await matchIdsOf(me.id));
+  const users = await db.all('SELECT * FROM users WHERE id != ?', [me.id]);
+  const nearby = [];
+  for (const user of users) {
+    if (user.is_hidden_from_discover || blocked.has(user.id)) continue;
+    if (!showMeAllows(me.show_me, user.gender) || !showMeAllows(user.show_me, me.gender)) continue;
+    if (user.age != null && (user.age < minAge || user.age > maxAge)) continue;
+    if (user.lat == null || user.lng == null) continue;
+    const distance = Math.round(haversineKm(me.lat, me.lng, user.lat, user.lng) * 10) / 10;
+    if (distance > maxDistance) continue;
+    const isMatched = matchedIds.has(user.id);
+    nearby.push({ ...(await publicUser(user, { isMatch: isMatched })), distance_km: distance, my_action: actions.get(user.id) || null, is_match: isMatched });
+  }
+  nearby.sort((a, b) => a.distance_km - b.distance_km || a.name.localeCompare(b.name));
+  res.json(nearby.slice(0, 100));
+}));
+
+const UNMATCHED_MESSAGE_LIMIT = 3;
+const unmatchedSendTails = new Map();
+
+async function unmatchedMessageQuota(userId) {
+  const row = await db.get(
+    "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM messages WHERE sender_id = ? AND is_unmatched = 1 AND created_at > datetime('now', '-24 hours')",
+    [userId]
+  );
+  const used = Number(row?.c) || 0;
+  const oldest = row?.oldest ? new Date(isoTime(row.oldest)).getTime() : NaN;
+  const resetAt = used >= UNMATCHED_MESSAGE_LIMIT && Number.isFinite(oldest)
+    ? new Date(oldest + 24 * 60 * 60 * 1000).toISOString()
+    : null;
+  return { limit: UNMATCHED_MESSAGE_LIMIT, used, remaining: Math.max(0, UNMATCHED_MESSAGE_LIMIT - used), resetAt };
+}
+
+async function withUnmatchedSendLock(userId, action) {
+  const previous = unmatchedSendTails.get(userId) || Promise.resolve();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const tail = previous.then(() => gate);
+  unmatchedSendTails.set(userId, tail);
+  await previous;
+  try { return await action(); }
+  finally {
+    release();
+    if (unmatchedSendTails.get(userId) === tail) unmatchedSendTails.delete(userId);
+  }
+}
+
+async function sendConversationMessage(senderId, receiverId, text) {
+  if (!Number.isInteger(receiverId) || receiverId < 1) return { status: 404, error: 'Profile not available' };
+  return withUnmatchedSendLock(senderId, async () => {
+    const target = await db.get('SELECT * FROM users WHERE id = ?', [receiverId]);
+    if (!target) return { status: 404, error: 'Profile not available' };
+    if (senderId === receiverId) return { status: 400, error: 'You cannot message yourself' };
+    if ((await blockedIds(senderId)).has(receiverId)) return { status: 403, error: 'You cannot message this person' };
+    const matched = await isMatch(senderId, receiverId);
+    const priorMessage = await db.get(
+      'SELECT id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) LIMIT 1',
+      [senderId, receiverId, receiverId, senderId]
+    );
+    if (target.is_hidden_from_discover && !matched && !priorMessage) return { status: 404, error: 'Profile not available' };
+    const quota = await unmatchedMessageQuota(senderId);
+    if (!matched && quota.remaining <= 0) {
+      return { status: 429, code: 'UNMATCHED_MESSAGE_LIMIT', error: 'Your 3 free messages for the last 24 hours are used. Match with this person to keep chatting.', quota };
+    }
+    const isUnmatched = matched ? 0 : 1;
+    const info = await db.run(
+      'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched) VALUES (?, ?, ?, ?)',
+      [senderId, receiverId, text, isUnmatched]
+    );
+    const message = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
+    return { message, matched, quota: await unmatchedMessageQuota(senderId) };
+  });
+}
 
 async function swipeQuota(userId) {
   const row = await db.get(
@@ -1129,7 +1221,7 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   const { userId, type } = req.body || {};
   if (!['like', 'pass'].includes(type)) return res.status(400).json({ error: 'Invalid swipe type' });
   const target = await db.get('SELECT * FROM users WHERE id = ?', [parseInt(userId)]);
-  if (!target) return res.status(404).json({ error: 'User not found' });
+  if (!target || target.is_hidden_from_discover) return res.status(404).json({ error: 'Profile not available' });
   if (target.id === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself' });
   if ((await blockedIds(req.user.id)).has(target.id)) return res.status(403).json({ error: 'You have blocked this user' });
 
@@ -1166,16 +1258,24 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
 // ---------- matches ----------
 app.get('/api/matches', auth, ah(async (req, res) => {
   const rows = await db.all(
-    `SELECT u.* FROM users u
-     WHERE u.id IN (
-       SELECT to_user FROM likes WHERE from_user = ? AND type = 'like'
+    `WITH matched AS (
+       SELECT to_user AS id FROM likes WHERE from_user = ? AND type = 'like'
        INTERSECT
-       SELECT from_user FROM likes WHERE to_user = ? AND type = 'like'
-     )`,
-    [req.user.id, req.user.id]
+       SELECT from_user AS id FROM likes WHERE to_user = ? AND type = 'like'
+     )
+     SELECT u.*, CASE WHEN u.id IN (SELECT id FROM matched) THEN 1 ELSE 0 END AS is_match
+     FROM users u
+     WHERE u.id IN (SELECT id FROM matched)
+        OR EXISTS (
+          SELECT 1 FROM messages m
+          WHERE (m.sender_id = ? AND m.receiver_id = u.id)
+             OR (m.receiver_id = ? AND m.sender_id = u.id)
+        )`,
+    [req.user.id, req.user.id, req.user.id, req.user.id]
   );
 
   const blocked = await blockedIds(req.user.id);
+  const myActions = new Map((await db.all('SELECT to_user, type FROM likes WHERE from_user = ?', [req.user.id])).map((r) => [r.to_user, r.type]));
   const out = [];
   for (const u of rows) {
     if (blocked.has(u.id)) continue;
@@ -1190,7 +1290,9 @@ app.get('/api/matches', auth, ah(async (req, res) => {
       [u.id, req.user.id]
     );
     out.push({
-      ...(await publicUser(u, { isMatch: true })),
+      ...(await publicUser(u, { isMatch: Boolean(Number(u.is_match)) })),
+      is_match: Boolean(Number(u.is_match)),
+      my_action: myActions.get(u.id) || null,
       last_message: last
         ? { text: last.text, created_at: isoTime(last.created_at), from_me: last.sender_id === req.user.id }
         : null,
@@ -1207,7 +1309,12 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
   const other = await db.get('SELECT * FROM users WHERE id = ?', [otherId]);
   if (!other) return res.status(404).json({ error: 'User not found' });
   if ((await blockedIds(req.user.id)).has(otherId)) return res.status(403).json({ error: 'You cannot access this conversation' });
-  if (!(await isMatch(req.user.id, otherId))) return res.status(403).json({ error: 'You can only access conversations with matches' });
+  const matched = await isMatch(req.user.id, otherId);
+  const priorMessage = await db.get(
+    'SELECT id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) LIMIT 1',
+    [req.user.id, otherId, otherId, req.user.id]
+  );
+  if (other.is_hidden_from_discover && !matched && !priorMessage) return res.status(404).json({ error: 'Profile not available' });
   await db.run('UPDATE messages SET read = 1 WHERE sender_id = ? AND receiver_id = ?', [otherId, req.user.id]);
   const messages = await db.all(
     `SELECT * FROM messages
@@ -1216,7 +1323,9 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
     [req.user.id, otherId, otherId, req.user.id]
   );
   res.json({
-    user: await publicUser(other, { isMatch: true }),
+    user: await publicUser(other, { isMatch: matched }),
+    is_match: matched,
+    unmatched_messages: await unmatchedMessageQuota(req.user.id),
     messages: messages.map((m) => ({ ...m, created_at: isoTime(m.created_at) })),
   });
 }));
@@ -1226,13 +1335,11 @@ app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (
   const text = ((req.body && req.body.text) || '').trim();
   if (!text) return res.status(400).json({ error: 'Message cannot be empty' });
   if (text.length > 2000) return res.status(400).json({ error: 'Message too long' });
-  if ((await blockedIds(req.user.id)).has(otherId)) return res.status(403).json({ error: 'You cannot message this person' });
-  if (!(await isMatch(req.user.id, otherId))) return res.status(403).json({ error: 'You can only message people you have matched with' });
-  const info = await db.run('INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)', [req.user.id, otherId, text]);
-  const msg = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
-  const payload = { ...msg, created_at: isoTime(msg.created_at) };
+  const result = await sendConversationMessage(req.user.id, otherId, text);
+  if (result.status) return res.status(result.status).json({ error: result.error, code: result.code, unmatched_messages: result.quota });
+  const payload = { ...result.message, created_at: isoTime(result.message.created_at) };
   io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
-  res.json(payload);
+  res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
 }));
 
 // ---------- photo gallery ----------
@@ -1322,6 +1429,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
 
   // Apply the same visibility rules as discovery, in both directions.
   const blocked = await blockedIds(me.id);
+  const matchedIds = new Set(await matchIdsOf(me.id));
   const myActions = new Map(
     (await db.all('SELECT to_user, type FROM likes WHERE from_user = ?', [me.id])).map((r) => [r.to_user, r.type])
   );
@@ -1329,7 +1437,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
 
   const results = [];
   for (const u of all) {
-    if (blocked.has(u.id)) continue;
+    if (blocked.has(u.id) || u.is_hidden_from_discover) continue;
     if (!showMeAllows(me.show_me, u.gender)) continue;
     if (!showMeAllows(u.show_me, me.gender)) continue;
     if (u.age != null && (u.age < minAge || u.age > maxAge)) continue;
@@ -1351,12 +1459,14 @@ app.get('/api/search', auth, ah(async (req, res) => {
     const activeMs = lastActiveMsOf(u);
     if (onlineOnly && !(activeMs > 0 && Date.now() - activeMs < 2 * 60 * 1000)) continue;
 
-    const prof = await publicUser(u);
+    const isMatched = matchedIds.has(u.id);
+    const prof = await publicUser(u, { isMatch: isMatched });
     results.push({
       ...prof,
       interests,
       distance_km: distance,
       my_action: myActions.get(u.id) || null,
+      is_match: isMatched,
       shared_interests: wanted.length
         ? interests.filter((i) => wanted.includes(String(i).toLowerCase()))
         : [],
@@ -1548,14 +1658,12 @@ io.on('connection', async (socket) => {
     if (!messageAllowed(socket.user.id)) return reply({ error: 'Too many messages — slow down and try again shortly.' });
     try {
       const targetId = parseInt(toUserId, 10);
-      if ((await blockedIds(socket.user.id)).has(targetId)) return reply({ error: 'You cannot message this person' });
-      if (!(await isMatch(socket.user.id, targetId))) return reply({ error: 'You can only message people you have matched with' });
-      const info = await db.run('INSERT INTO messages (sender_id, receiver_id, text) VALUES (?, ?, ?)', [socket.user.id, targetId, t]);
-      const msg = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
-      const payload = { ...msg, created_at: isoTime(msg.created_at) };
+      const result = await sendConversationMessage(socket.user.id, targetId, t);
+      if (result.status) return reply({ error: result.error, code: result.code, unmatched_messages: result.quota });
+      const payload = { ...result.message, created_at: isoTime(result.message.created_at) };
       io.to(`user:${targetId}`).emit('message:new', { ...payload, conversationWith: socket.user.id });
       socket.emit('message:new', { ...payload, conversationWith: targetId });
-      reply({ ok: true });
+      reply({ ok: true, is_match: result.matched, unmatched_messages: result.quota });
     } catch (e) {
       console.error('socket message failed:', e.message);
       reply({ error: 'Message could not be sent' });
@@ -1570,7 +1678,15 @@ io.on('connection', async (socket) => {
     try {
       const targetId = parseInt(toUserId, 10);
       if ((await blockedIds(socket.user.id)).has(targetId)) return;
-      if (!(await isMatch(socket.user.id, targetId))) return;
+      if (!(await isMatch(socket.user.id, targetId))) {
+        const prior = await db.get(
+          'SELECT id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) LIMIT 1',
+          [socket.user.id, targetId, targetId, socket.user.id]
+        );
+        const target = await db.get('SELECT is_hidden_from_discover FROM users WHERE id = ?', [targetId]);
+        if (!prior || !target) return;
+        if ((await unmatchedMessageQuota(socket.user.id)).remaining <= 0) return;
+      }
     } catch { return; }
     io.to(`user:${toUserId}`).emit('typing', { fromUserId: socket.user.id, isTyping: !!isTyping });
   });

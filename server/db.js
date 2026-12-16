@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS users (
   city TEXT DEFAULT '',
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
+  is_hidden_from_discover INTEGER NOT NULL DEFAULT 0,
   legal_accepted_at TEXT,
   email_verified_at TEXT,
   age_confirmed_at TEXT,
@@ -81,7 +82,8 @@ CREATE TABLE IF NOT EXISTS messages (
   receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   text TEXT NOT NULL,
   created_at TEXT DEFAULT (datetime('now')),
-  read INTEGER DEFAULT 0
+  read INTEGER DEFAULT 0,
+  is_unmatched INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS blocks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -132,6 +134,7 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!cols.includes('email_verified_at')) db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
   if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
+  if (!cols.includes('is_hidden_from_discover')) db.exec('ALTER TABLE users ADD COLUMN is_hidden_from_discover INTEGER NOT NULL DEFAULT 0');
   if (!cols.includes('legal_accepted_at')) db.exec('ALTER TABLE users ADD COLUMN legal_accepted_at TEXT');
   if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
   if (!cols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0');
@@ -147,6 +150,9 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
   if (!cols.includes('ban_reason')) db.exec('ALTER TABLE users ADD COLUMN ban_reason TEXT');
   if (!cols.includes('ban_set_by')) db.exec('ALTER TABLE users ADD COLUMN ban_set_by INTEGER');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
+  const messageCols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
+  if (!messageCols.includes('is_unmatched')) db.exec('ALTER TABLE messages ADD COLUMN is_unmatched INTEGER NOT NULL DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_messages_unmatched_sender_created ON messages(sender_id, created_at) WHERE is_unmatched = 1');
   const rcols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
   if (!rcols.includes('resolved')) db.exec('ALTER TABLE reports ADD COLUMN resolved INTEGER DEFAULT 0');
 
@@ -233,6 +239,7 @@ CREATE TABLE IF NOT EXISTS users (
   city TEXT DEFAULT '',
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
+  is_hidden_from_discover INTEGER NOT NULL DEFAULT 0,
   legal_accepted_at TIMESTAMPTZ,
   email_verified_at TIMESTAMPTZ,
   age_confirmed_at TIMESTAMPTZ,
@@ -269,7 +276,8 @@ CREATE TABLE IF NOT EXISTS messages (
   receiver_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   text TEXT NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now(),
-  read INTEGER DEFAULT 0
+  read INTEGER DEFAULT 0,
+  is_unmatched INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS blocks (
   id SERIAL PRIMARY KEY,
@@ -316,6 +324,9 @@ CREATE TABLE IF NOT EXISTS support_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, created_at);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_hidden_from_discover INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_unmatched INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_messages_unmatched_sender_created ON messages(sender_id, created_at) WHERE is_unmatched = 1;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS legal_accepted_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INTEGER DEFAULT 0;
