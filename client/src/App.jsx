@@ -920,6 +920,70 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
   );
 }
 
+// ---------------- Nearby ----------------
+function NearbyScreen({ me, onOpenProfile, onGoProfile }) {
+  const [distance, setDistance] = useState(50);
+  const [profiles, setProfiles] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try { setProfiles(await api.nearby({ distance })); }
+    catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  }, [distance]);
+  useEffect(() => { load(); }, [load]);
+
+  return (
+    <div className="nearby-screen">
+      <div className="discover-head">
+        <div><h2>Nearby</h2><small className="nearby-location">{me.city ? `Around ${me.city}` : 'People close to you'}</small></div>
+        <button className="btn-ghost btn-small" onClick={load} disabled={loading}>↻ Refresh</button>
+      </div>
+      <div className="nearby-distance-control">
+        <label htmlFor="nearby-distance">Within</label>
+        <select id="nearby-distance" value={distance} onChange={(e) => setDistance(Number(e.target.value))}>
+          {[10, 25, 50, 100, 250].map((km) => <option key={km} value={km}>{km} km</option>)}
+        </select>
+      </div>
+      {me.lat == null || me.lng == null ? (
+        <div className="empty">
+          <div className="empty-emoji">⌖</div>
+          <h3>Add your location</h3>
+          <p>Set your suburb or use your current location to see people nearby.</p>
+          <button className="btn-primary" onClick={onGoProfile}>Set my location</button>
+        </div>
+      ) : error ? <div className="error">{error}</div> : loading ? (
+        <div className="empty">Finding people nearby…</div>
+      ) : !profiles.length ? (
+        <div className="empty"><div className="empty-emoji">⌖</div><h3>No one nearby just yet</h3><p>Try a wider radius or check back later.</p></div>
+      ) : (
+        <>
+          <p className="search-count">{profiles.length} {profiles.length === 1 ? 'person' : 'people'} nearby</p>
+          <div className="search-grid nearby-grid">
+            {profiles.map((user) => (
+              <button key={user.id} className="search-card" onClick={() => onOpenProfile(user, 'nearby')}>
+                <div className="search-card-photo">
+                  {user.avatar_url ? <img src={user.avatar_url} alt={user.name} /> : <div className="search-card-initial">{user.name?.[0] || '?'}</div>}
+                  {user.my_action === 'like' && <span className="search-badge liked">✦</span>}
+                  <span className="search-distance">{user.distance_km} km</span>
+                </div>
+                <div className="search-card-body">
+                  <div className="search-card-name">{user.name}, {user.age}</div>
+                  {user.city && <div className="search-card-city">📍 {user.city}</div>}
+                  {user.interests?.length > 0 && <div className="search-card-tags">{user.interests.slice(0, 2).map((interest) => <span key={interest} className="tag-muted">{interest}</span>)}</div>}
+                </div>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function MatchCelebration({ me, user, onClose, onMessage, onViewProfile }) {
   if (!user) return null;
   return (
@@ -1148,7 +1212,7 @@ function SearchScreen({ me, onOpenProfile }) {
 }
 
 // ---------------- Public profile sheet (opened from search) ----------------
-function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy }) {
+function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatchedMessagesRemaining = 0 }) {
   const [idx, setIdx] = useState(0);
   const photos = user.photos && user.photos.length ? user.photos : [];
   return (
@@ -1182,16 +1246,22 @@ function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy }) {
         </div>
 
         <div className="sheet-actions">
-          {user._source === 'discover' ? (
-            <div className="sheet-liked-state">Close this profile to keep swiping.</div>
-          ) : user._source === 'match' ? (
+          {user._source === 'match' || user.is_match ? (
             <button className="btn-primary btn-block" onClick={onMessage}>Open your chat with {user.name}</button>
-          ) : user.my_action === 'like' ? (
-            <div className="sheet-liked-state">You&rsquo;ve expressed interest in {user.name}.</div>
           ) : (
             <>
-              <button className="btn-pass" onClick={onPass} disabled={busy} aria-label="Pass">✕</button>
-              <button className="btn-like" onClick={onLike} disabled={busy} aria-label="Like">✦</button>
+              {user._source === 'discover' && <div className="sheet-liked-state">Close this profile to keep swiping.</div>}
+              {user.my_action === 'like' && <div className="sheet-liked-state">You&rsquo;ve expressed interest in {user.name}.</div>}
+              <button className="btn-primary btn-block" onClick={onMessage} disabled={unmatchedMessagesRemaining <= 0}>
+                {unmatchedMessagesRemaining > 0 ? `Message · ${unmatchedMessagesRemaining} free left` : 'Free messages used — match to chat'}
+              </button>
+              {unmatchedMessagesRemaining <= 0 && <small className="message-limit-hint">Like each other to unlock unlimited chat.</small>}
+              {user._source !== 'discover' && user.my_action !== 'like' && (
+                <div className="sheet-like-actions">
+                  <button className="btn-pass" onClick={onPass} disabled={busy} aria-label="Pass">✕</button>
+                  <button className="btn-like" onClick={onLike} disabled={busy} aria-label="Like">✦</button>
+                </div>
+              )}
             </>
           )}
         </div>
@@ -1353,17 +1423,17 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
     return (
       <div className="empty">
         <div className="empty-emoji">◌</div>
-        <h3>No matches yet</h3>
-        <p>When an introduction is mutual, your conversations will appear here.</p>
+        <h3>No chats yet</h3>
+        <p>You get 3 free messages to unmatched people every rolling 24 hours. Chats and mutual matches will show up here.</p>
       </div>
     );
   }
   return (
     <div className="matches-list">
-      <h2 className="screen-title">Matches</h2>
+      <h2 className="screen-title">Chats &amp; matches</h2>
       {matches.map((m) => (
         <div key={m.id} className="match-row">
-          <button className="match-row-profile" onClick={() => onOpenProfile(m, 'match')} aria-label={`View ${m.name}'s profile`}>
+          <button className="match-row-profile" onClick={() => onOpenProfile(m, m.is_match ? 'match' : 'nearby')} aria-label={`View ${m.name}'s profile`}>
             <span className="match-avatar-wrap">
               <Avatar user={m} size={56} />
               {m.online && <span className="online-dot match-online" title="Active now" />}
@@ -1371,7 +1441,7 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
           </button>
           <button className="match-row-chat" onClick={() => onOpenChat(m.id)} aria-label={`Open chat with ${m.name}`}>
             <span className="match-info">
-              <span className="match-name">{m.name}, {m.age}</span>
+              <span className="match-name">{m.name}, {m.age}<small className="chat-type-label">{m.is_match ? 'MATCH' : 'INTRO'}</small></span>
               <span className="match-preview">
                 {m.last_message ? (m.last_message.from_me ? 'You: ' : '') + m.last_message.text : 'Say hello! 👋'}
               </span>
@@ -1380,7 +1450,7 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
           <div className="match-side">
             {m.last_message && <span className="match-time">{timeAgo(m.last_message.created_at)}</span>}
             {m.unread > 0 && <span className="badge">{m.unread}</span>}
-            <button className="match-profile-link" onClick={() => onOpenProfile(m, 'match')}>Profile</button>
+            <button className="match-profile-link" onClick={() => onOpenProfile(m, m.is_match ? 'match' : 'nearby')}>Profile</button>
           </div>
         </div>
       ))}
@@ -1389,8 +1459,8 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
 }
 
 // ---------------- Chat ----------------
-function ChatScreen({ userId, socket, onBack }) {
-  const [data, setData] = useState({ user: null, messages: [] });
+function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
+  const [data, setData] = useState({ user: null, messages: [], is_match: false, unmatched_messages: { remaining: me?.unmatched_messages_remaining ?? 3 } });
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
   const [safety, setSafety] = useState(false);
@@ -1398,8 +1468,11 @@ function ChatScreen({ userId, socket, onBack }) {
   const typingTimeout = useRef(null);
 
   useEffect(() => {
-    api.conversation(userId).then(setData).catch(() => {});
-  }, [userId]);
+    api.conversation(userId).then((conversation) => {
+      setData(conversation);
+      onQuotaChange?.({ unmatched_messages_remaining: conversation.unmatched_messages?.remaining });
+    }).catch(() => {});
+  }, [userId, onQuotaChange]);
 
   useEffect(() => {
     if (!socket) return;
@@ -1423,24 +1496,44 @@ function ChatScreen({ userId, socket, onBack }) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [data.messages, typing]);
 
-  const send = () => {
+  const canSend = data.is_match || (data.unmatched_messages?.remaining ?? 0) > 0;
+  const updateQuota = (quota) => {
+    if (!quota || !Number.isFinite(quota.remaining)) return;
+    setData((d) => ({ ...d, unmatched_messages: quota }));
+    onQuotaChange?.({ unmatched_messages_remaining: quota.remaining, unmatched_messages_reset_at: quota.resetAt });
+  };
+  const send = async () => {
     const t = text.trim();
-    if (!t) return;
+    if (!t || !canSend) return;
     setText('');
-    socket?.emit('message:send', { toUserId: userId, text: t }, (res) => {
-      if (res && res.error) {
+    if (!socket?.connected) {
+      try {
+        const sent = await api.sendMessage(userId, t);
+        setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent] }));
+        updateQuota(sent.unmatched_messages);
+      } catch (err) {
+        setText(t);
+        if (err.data?.unmatched_messages) updateQuota(err.data.unmatched_messages);
+        alert(err.message);
+      }
+      return;
+    }
+    socket.emit('message:send', { toUserId: userId, text: t }, (res) => {
+      if (res?.unmatched_messages) updateQuota(res.unmatched_messages);
+      if (res?.is_match) setData((d) => ({ ...d, is_match: true }));
+      if (res?.error) {
         setText(t);
         alert(res.error);
       }
     });
-    socket?.emit('typing', { toUserId: userId, isTyping: false });
+    socket.emit('typing', { toUserId: userId, isTyping: false });
   };
 
   const onChange = (e) => {
     setText(e.target.value);
-    socket?.emit('typing', { toUserId: userId, isTyping: true });
+    if (canSend) socket?.emit('typing', { toUserId: userId, isTyping: true });
     clearTimeout(typingTimeout.current);
-    typingTimeout.current = setTimeout(() => socket?.emit('typing', { toUserId: userId, isTyping: false }), 1500);
+    if (canSend) typingTimeout.current = setTimeout(() => socket?.emit('typing', { toUserId: userId, isTyping: false }), 1500);
   };
 
   const other = data.user;
@@ -1454,7 +1547,7 @@ function ChatScreen({ userId, socket, onBack }) {
             <div className="chat-header-info">
               <div className="chat-header-name">{other.name}, {other.age}</div>
               <div className="chat-header-sub">
-                {typing ? 'typing…' : other.online ? <span className="online-text">Active now</span> : other.city || 'Offline'}
+                {typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : 'Intro chat · 3 free unmatched messages per 24 hours'}
               </div>
             </div>
             <button className="safety-btn" onClick={() => setSafety(true)} aria-label="Safety options">⋮</button>
@@ -1480,14 +1573,22 @@ function ChatScreen({ userId, socket, onBack }) {
         {typing && <div className="typing-dots"><span /><span /><span /></div>}
         <div ref={bottomRef} />
       </div>
+      {!data.is_match && (
+        <div className={`message-quota-note ${canSend ? '' : 'exhausted'}`}>
+          {canSend
+            ? `${data.unmatched_messages?.remaining} free unmatched message${data.unmatched_messages?.remaining === 1 ? '' : 's'} left in your rolling 24-hour allowance.`
+            : `Free messages used. Match with ${other?.name || 'this person'} to keep chatting.${data.unmatched_messages?.resetAt ? ` A free message opens in ${timeLeft(data.unmatched_messages.resetAt)}.` : ''}`}
+        </div>
+      )}
       <div className="chat-input">
         <input
           value={text}
           onChange={onChange}
           onKeyDown={(e) => e.key === 'Enter' && send()}
-          placeholder="Type a message…"
+          placeholder={canSend ? 'Type a message…' : 'Match to continue chatting'}
+          disabled={!canSend}
         />
-        <button className="btn-primary" onClick={send}>Send</button>
+        <button className="btn-primary" onClick={send} disabled={!canSend}>Send</button>
       </div>
     </div>
   );
@@ -1731,7 +1832,12 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
 export default function App() {
   const [me, setMe] = useState(null);
   const [booting, setBooting] = useState(true);
-  const [tab, setTab] = useState('discover');
+  const [tab, setTab] = useState(() => window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
+  const navigate = (next) => {
+    setTab(next);
+    const path = next === 'nearby' ? '/discover/nearby' : '/';
+    if (window.location.pathname !== path) window.history.pushState(null, '', path);
+  };
   const [chatWith, setChatWith] = useState(null);
   const [matches, setMatches] = useState([]);
   const [socket, setSocket] = useState(null);
@@ -1740,6 +1846,12 @@ export default function App() {
   const [sheetBusy, setSheetBusy] = useState(false);
   const socketRef = useRef(null);
 
+  useEffect(() => {
+    const onPopState = () => setTab(window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
   const loadMatches = useCallback(async () => {
     try { setMatches(await api.matches()); } catch { /* ignore */ }
   }, []);
@@ -1747,6 +1859,9 @@ export default function App() {
   const refreshMe = useCallback(async () => {
     const m = await api.me();
     setMe(m);
+  }, []);
+  const updateMeQuota = useCallback((quota) => {
+    setMe((current) => current ? { ...current, ...quota } : current);
   }, []);
 
   useEffect(() => {
@@ -1838,6 +1953,7 @@ export default function App() {
             onPass={() => sheetSwipe('pass')}
             onMessage={() => { setSheetUser(null); openChat(sheetUser.id); }}
             busy={sheetBusy}
+            unmatchedMessagesRemaining={me.unmatched_messages_remaining ?? 3}
           />
         )}
         {matchCelebration && (
@@ -1850,22 +1966,23 @@ export default function App() {
           />
         )}
         {chatWith ? (
-          <ChatScreen userId={chatWith} socket={socket} onBack={closeChat} />
+          <ChatScreen userId={chatWith} socket={socket} me={me} onBack={closeChat} onQuotaChange={updateMeQuota} />
         ) : (
           <>
             <header className="app-header">
               <div className="logo">KRAVE<span className="logo-dot">.</span></div>
               {me.incoming_likes > 0 && (
-                <button className="likes-pill" onClick={() => setTab('likes')}>✧ {me.incoming_likes} new likes</button>
+                <button className="likes-pill" onClick={() => navigate('likes')}>✧ {me.incoming_likes} new likes</button>
               )}
             </header>
             <main className="app-main">
               {tab === 'discover' && <DiscoverScreen me={me} onOpenProfile={openProfile} onMatch={setMatchCelebration} />}
               {tab === 'search' && <SearchScreen me={me} onOpenProfile={openProfile} />}
+              {tab === 'nearby' && <NearbyScreen me={me} onOpenProfile={openProfile} onGoProfile={() => navigate('profile')} />}
               {tab === 'likes' && (
                 <LikesScreen
                   onLikedBack={(res) => { if (res.matched && res.match) setMatchCelebration(res.match); refreshMe(); loadMatches(); }}
-                  onGoDiscover={() => setTab('discover')}
+                  onGoDiscover={() => navigate('discover')}
                   onOpenProfile={openProfile}
                 />
               )}
@@ -1873,11 +1990,12 @@ export default function App() {
               {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} />}
             </main>
             <nav className="tabbar">
-              <button className={tab === 'discover' ? 'active' : ''} onClick={() => setTab('discover')}>🧭<span>Discover</span></button>
-              <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>🔍<span>Search</span></button>
-              <button className={tab === 'likes' ? 'active' : ''} onClick={() => setTab('likes')}>✧<span>Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
-              <button className={tab === 'matches' ? 'active' : ''} onClick={() => setTab('matches')}>◌<span>Matches{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
-              <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>○<span>Profile</span></button>
+              <button className={tab === 'discover' ? 'active' : ''} onClick={() => navigate('discover')}>🧭<span>Discover</span></button>
+              <button className={tab === 'nearby' ? 'active' : ''} onClick={() => navigate('nearby')}>⌖<span>Nearby</span></button>
+              <button className={tab === 'search' ? 'active' : ''} onClick={() => navigate('search')}>🔍<span>Search</span></button>
+              <button className={tab === 'likes' ? 'active' : ''} onClick={() => navigate('likes')}>✧<span>Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
+              <button className={tab === 'matches' ? 'active' : ''} onClick={() => navigate('matches')}>◌<span>Chats{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
+              <button className={tab === 'profile' ? 'active' : ''} onClick={() => navigate('profile')}>○<span>Profile</span></button>
             </nav>
           </>
         )}

@@ -55,7 +55,7 @@ Caddy access logs and application warnings/errors are available with `docker com
 
 ### Abuse protection
 
-Signup, login, Google auth and password-reset endpoints share an in-memory limit of 30 attempts per IP per 15 minutes. Email-verification resends are limited to 3 per IP and per email address per hour. Reports and support submissions have additional limits. Each account can make 25 new swipes in a rolling 24-hour window by default; set `SWIPE_LIMIT` to change it. These in-process limits reset when the app restarts and are intended for the single-instance VPS deployment, not a multi-instance cluster.
+Signup, login, Google auth and password-reset endpoints share an in-memory limit of 30 attempts per IP per 15 minutes. Email-verification resends are limited to 3 per IP and per email address per hour. Reports and support submissions have additional limits. Each account can make 25 new swipes in a rolling 24-hour window by default; set `SWIPE_LIMIT` to change it. Users can send 3 messages to people they have not matched with per rolling 24 hours; a mutual match unlocks unlimited messaging. These quotas are enforced by PostgreSQL and the in-process burst limits are intended for the single-instance VPS deployment, not a multi-instance cluster.
 
 New email/password accounts cannot log in until they click a single-use verification link sent through Resend; the link expires after 24 hours. Users can request a fresh link on the signup confirmation screen or after a blocked login. Google sign-ins rely on Google's verified-email claim. Existing email/password accounts without a verification timestamp must verify once; they can request a link after their first blocked login.
 
@@ -135,10 +135,11 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 - **Profiles & privacy** — name, age, gender, bio, interests, suburb, GPS, **"Show me"** preference (everyone / women / men / non-binary), hide from Discover/Search (existing matches and chats stay available), and self-service account/data deletion
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels; production uploads go to Cloudflare R2 and are served from its custom CDN domain
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
+- **Nearby** — dedicated distance-sorted profile grid at `/discover/nearby`, with adjustable radius and direct profile actions
 - **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
 - **Likes you** — dedicated screen with one-tap like-back
-- **Chat** — real-time messaging, typing indicators, unread badges
+- **Chat** — real-time messaging, typing indicators, unread badges; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
 - **Presence** — "Active now" indicators tracked live over sockets
 - **Safety** — report with reasons, block severs matches/conversations both ways
 - **PWA** — installable to home screen with the KRAVE icon
@@ -152,7 +153,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | POST | `/api/auth/register` | Rate-limited (30 / 15 min) |
 | POST | `/api/auth/login` | Rate-limited |
 | GET | `/api/health` | Returns engine + DB health |
-| GET / PUT / DELETE | `/api/me` | Get/update profile visibility and preferences; DELETE removes the authenticated user's account and associated data |
+| GET / PUT / DELETE | `/api/me` | Get/update profile visibility and preferences; includes the current unmatched-message allowance; DELETE removes the authenticated user's account and associated data |
 | POST / DELETE / PUT | `/api/me/photos` | Add / remove / reorder gallery |
 | GET | `/api/users/:id` | Public profile |
 | GET | `/api/discover` | `?maxDistance&minAge&maxAge` |
@@ -160,9 +161,10 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | POST | `/api/unlike` | Undo a swipe |
 | GET | `/api/likes` | Who liked you |
 | GET | `/api/search` | Browse/search users: `?q&distance&minAge&maxAge&interests&sort&online` |
+| GET | `/api/nearby` | Distance-sorted browse: `?distance&minAge&maxAge` |
 | GET | `/api/interests` | Most popular interests (for filter chips) |
-| GET | `/api/matches` | Matches + unread counts |
-| GET / POST | `/api/messages/:userId` | Matched conversation / send |
+| GET | `/api/matches` | Mutual matches and intro conversations + unread counts |
+| GET / POST | `/api/messages/:userId` | Load or send a chat; unmatched sends are capped at 3 per rolling 24 hours until mutual match |
 | POST | `/api/auth/forgot`, `/api/auth/reset` | Password reset flow |
 | DELETE | `/api/me` | Delete account and associated data |
 | POST | `/api/support` | Public, rate-limited privacy/support request form |
