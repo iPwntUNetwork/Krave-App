@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS users (
   city TEXT DEFAULT '',
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
+  is_hidden_from_discover INTEGER NOT NULL DEFAULT 0,
   legal_accepted_at TEXT,
   email_verified_at TEXT,
   age_confirmed_at TEXT,
@@ -132,6 +133,7 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!cols.includes('email_verified_at')) db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
   if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
+  if (!cols.includes('is_hidden_from_discover')) db.exec('ALTER TABLE users ADD COLUMN is_hidden_from_discover INTEGER NOT NULL DEFAULT 0');
   if (!cols.includes('legal_accepted_at')) db.exec('ALTER TABLE users ADD COLUMN legal_accepted_at TEXT');
   if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
   if (!cols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0');
@@ -233,6 +235,7 @@ CREATE TABLE IF NOT EXISTS users (
   city TEXT DEFAULT '',
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
+  is_hidden_from_discover INTEGER NOT NULL DEFAULT 0,
   legal_accepted_at TIMESTAMPTZ,
   email_verified_at TIMESTAMPTZ,
   age_confirmed_at TIMESTAMPTZ,
@@ -316,6 +319,7 @@ CREATE TABLE IF NOT EXISTS support_requests (
 );
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, created_at);
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_hidden_from_discover INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS legal_accepted_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INTEGER DEFAULT 0;

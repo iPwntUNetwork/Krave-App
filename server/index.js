@@ -312,7 +312,10 @@ async function publicUser(u, opts = {}) {
   };
   // Presence and the viewer's own "show me" preference are not public data.
   if (showPresence) out.last_active = isoTime(u.last_active);
-  if (isSelf) out.show_me = u.show_me || 'everyone';
+  if (isSelf) {
+    out.show_me = u.show_me || 'everyone';
+    out.is_hidden_from_discover = Boolean(u.is_hidden_from_discover);
+  }
   return out;
 }
 
@@ -962,7 +965,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
-  const { name, age, gender, bio, interests, lat, lng, city, show_me } = req.body || {};
+  const { name, age, gender, bio, interests, lat, lng, city, show_me, is_hidden_from_discover } = req.body || {};
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
 
@@ -992,7 +995,7 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   }
 
   await db.run(
-    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?, is_hidden_from_discover = ?
      WHERE id = ?`,
     [
       name ?? me.name,
@@ -1005,6 +1008,7 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
       nextCity,
       safeMediaUrl(me.avatar_url),
       show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : (me.show_me || 'everyone'),
+      is_hidden_from_discover === true ? 1 : is_hidden_from_discover === false ? 0 : (me.is_hidden_from_discover ? 1 : 0),
       me.id,
     ]
   );
@@ -1079,7 +1083,7 @@ app.get('/api/discover', auth, ah(async (req, res) => {
   };
 
   const candidates = all.filter(
-    (u) => genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
+    (u) => !u.is_hidden_from_discover && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
   );
 
   const result = [];
@@ -1129,7 +1133,7 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   const { userId, type } = req.body || {};
   if (!['like', 'pass'].includes(type)) return res.status(400).json({ error: 'Invalid swipe type' });
   const target = await db.get('SELECT * FROM users WHERE id = ?', [parseInt(userId)]);
-  if (!target) return res.status(404).json({ error: 'User not found' });
+  if (!target || target.is_hidden_from_discover) return res.status(404).json({ error: 'Profile not available' });
   if (target.id === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself' });
   if ((await blockedIds(req.user.id)).has(target.id)) return res.status(403).json({ error: 'You have blocked this user' });
 
@@ -1329,7 +1333,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
 
   const results = [];
   for (const u of all) {
-    if (blocked.has(u.id)) continue;
+    if (blocked.has(u.id) || u.is_hidden_from_discover) continue;
     if (!showMeAllows(me.show_me, u.gender)) continue;
     if (!showMeAllows(u.show_me, me.gender)) continue;
     if (u.age != null && (u.age < minAge || u.age > maxAge)) continue;

@@ -135,7 +135,7 @@ const LEGAL = {
     sections: [
       { heading: '1. Who handles your information', text: 'KRAVE App operates KRAVE and is responsible for the personal information described here. This policy explains what the app collects, why it is used, and the choices available to you.' },
       { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. We also keep reports, blocks, support requests, account/session and security records. Do not put sensitive information in your profile or support message.' },
-      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching and chat, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
+      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching and chat, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
       { heading: '4. Photos and visibility', text: 'Profile content is visible to other KRAVE members as needed for the service. Profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve that image. Deleting a photo removes its stored object, but browser/CDN caches can take up to about an hour to expire.' },
       { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, and Resend for account-verification and password-reset emails. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
       { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. Account deletion removes the account and associated profile, photos, likes and messages from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
@@ -1522,6 +1522,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
     lat: me.lat ?? '',
     lng: me.lng ?? '',
     show_me: me.show_me || 'everyone',
+    is_hidden_from_discover: Boolean(me.is_hidden_from_discover),
   });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -1615,6 +1616,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
         lng: form.lng === '' ? null : parseFloat(form.lng),
         city: form.city,
         show_me: form.show_me,
+        is_hidden_from_discover: form.is_hidden_from_discover,
       });
       await onUpdate();
       setSaved(true);
@@ -1683,6 +1685,14 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
             <option value="men">Men</option>
             <option value="nonbinary">Non-binary people</option>
           </select>
+        </label>
+        <label className="check-row visibility-toggle">
+          <input
+            type="checkbox"
+            checked={form.is_hidden_from_discover}
+            onChange={(e) => set('is_hidden_from_discover', e.target.checked)}
+          />
+          <span><strong>Hide me from Discover &amp; Search</strong><small>Existing matches and chats stay available.</small></span>
         </label>
         <label>Suburb / city
           <input

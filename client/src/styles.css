@@ -1686,3 +1686,28 @@ body { background: #0d0f0c; color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   .landing::before, .landing::after { animation: none; }
 }
+
+.form .visibility-toggle {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border: 1px solid rgba(99, 201, 255, .17);
+  border-radius: 10px;
+  background: rgba(67, 159, 226, .055);
+  cursor: pointer;
+}
+.form .visibility-toggle input {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--primary);
+}
+.visibility-toggle span { display: grid; gap: 3px; }
+.visibility-toggle strong { font-size: 13px; }
+.visibility-toggle small { color: var(--muted); font-size: 12px; font-weight: 400; line-height: 1.4; }

@@ -132,7 +132,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 ## Features
 
 - **Auth** — email/password with bcrypt and mandatory email verification, 24-hour single-use confirmation links, verified Google sign-in, and JWT sessions (7 days)
-- **Profiles** — name, age, gender, bio, interests, suburb, GPS; **"Show me"** preference (everyone / women / men / non-binary)
+- **Profiles & privacy** — name, age, gender, bio, interests, suburb, GPS, **"Show me"** preference (everyone / women / men / non-binary), hide from Discover/Search (existing matches and chats stay available), and self-service account/data deletion
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels; production uploads go to Cloudflare R2 and are served from its custom CDN domain
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
 - **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
@@ -152,7 +152,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | POST | `/api/auth/register` | Rate-limited (30 / 15 min) |
 | POST | `/api/auth/login` | Rate-limited |
 | GET | `/api/health` | Returns engine + DB health |
-| GET / PUT | `/api/me` | Profile; PUT for updates incl. `show_me` |
+| GET / PUT / DELETE | `/api/me` | Get/update profile visibility and preferences; DELETE removes the authenticated user's account and associated data |
 | POST / DELETE / PUT | `/api/me/photos` | Add / remove / reorder gallery |
 | GET | `/api/users/:id` | Public profile |
 | GET | `/api/discover` | `?maxDistance&minAge&maxAge` |
