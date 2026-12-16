@@ -3,5 +3,9 @@ kraveapp.date {
   request_body {
     max_size 9MB
   }
+  log {
+    output stdout
+    format console
+  }
   reverse_proxy app:3000
 }

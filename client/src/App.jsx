@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { api, getPreviewAuthFallback, getRuntimeConfig, getToken, setToken } from './api';
+import AdminPanel from './AdminPanel';
 
 const AU_SUBURBS = [
   'Melbourne CBD', 'Fitzroy', 'St Kilda', 'Brunswick', 'Richmond', 'South Yarra',
@@ -115,38 +116,38 @@ function timeLeft(iso) {
 }
 
 // ---------------- Legal ----------------
+const LEGAL_VERSION = '2026-12-13';
 const LEGAL = {
   terms: {
     title: 'Terms of Service',
-    body: [
-      'KRAVE is an 18+ social app for meeting people nearby. By creating an account you confirm you are 18 or older.',
-      'Be respectful. No harassment, hate speech, scams, or illegal content. We may remove profiles, photos, or accounts that break these rules.',
-      'You are responsible for what you post. Only upload photos of yourself or photos you have the right to share.',
-      'Meet safely: meet in public places first, tell a friend where you are going, and trust your instincts.',
-      'We may suspend or ban accounts that violate these Terms, including after a report review.',
-      'KRAVE is provided "as is". We are not responsible for what happens when you meet people offline — please take care.',
+    sections: [
+      { heading: '1. Who can use KRAVE', text: 'KRAVE is for people aged 18 and over. By creating an account, you confirm that you are at least 18. Age is self-declared; KRAVE does not currently verify identity or date of birth. Do not create an account if you are under 18.' },
+      { heading: '2. Your account', text: 'Give accurate information, keep your login details secure, and use one account for yourself. You are responsible for activity through your account. Tell us promptly through the in-app support page if you believe someone has accessed it without permission.' },
+      { heading: '3. Respectful and lawful use', text: 'Do not harass, threaten, stalk, discriminate against, impersonate, defraud, spam, exploit, or endanger anyone. Do not use KRAVE for unlawful activity, to share another person’s private information, or to bypass a block or suspension. Do not upload illegal, intimate, exploitative, hateful, or otherwise harmful content.' },
+      { heading: '4. Photos and other content', text: 'Only upload content you own or have permission to share, and do not post another person’s image without their consent. You keep ownership of your content. You give KRAVE App permission to host, resize, display, and deliver it only as needed to operate KRAVE and its safety features. Profile images are publicly retrievable by their image URL. You can remove photos from your profile; cached copies may take time to expire.' },
+      { heading: '5. Safety and moderation', text: 'Use block and report tools when needed. Meet people offline at your own discretion; consider meeting in a public place, telling someone you trust, and arranging your own transport. KRAVE may review reports, remove content, restrict features, temporarily suspend (“jail”), or permanently ban accounts when reasonably needed to protect users or enforce these Terms. You may contact support to question an action.' },
+      { heading: '6. Service availability and liability', text: 'KRAVE is provided on an “as available” basis. We work to keep it operating but cannot promise uninterrupted or error-free service, that you will meet anyone, or that another user’s profile is accurate. To the extent permitted by law, KRAVE App is not responsible for user conduct or in-person interactions. Nothing in these Terms excludes rights that cannot legally be excluded.' },
+      { heading: '7. Changes and contact', text: 'We may update the service or these Terms. If a material change affects your use, we will take reasonable steps to notify you in the app. Continued use after an updated version takes effect means you accept it. For questions or privacy requests, use the Contact & Privacy Requests page at /support.' },
     ],
   },
   privacy: {
     title: 'Privacy Policy',
-    body: [
-      'KRAVE App operates this service and is responsible for handling the personal information described in this Privacy Policy.',
-      'We collect your email, name, age, gender, bio, interests, suburb/location, and photos so other people can find and match with you.',
-      'Your email is never shown publicly. Your location is shown as distance/suburb, not an exact address.',
-      'We use your data to run KRAVE: discovery, matching, chat, safety (block/report), and password reset emails.',
-      'We do not sell your personal information.',
-      'You can delete your account and data at any time from Profile → Delete account. Deletion removes your profile, photos, likes and messages.',
-      'For support or privacy requests, use the Contact & Privacy Requests form in KRAVE. We collect the name, email, request type and message you submit so an authorized administrator can review and respond. Requests remain in the administrator inbox until deleted. Do not include passwords or other sensitive information.'
+    sections: [
+      { heading: '1. Who handles your information', text: 'KRAVE App operates KRAVE and is responsible for the personal information described here. This policy explains what the app collects, why it is used, and the choices available to you.' },
+      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. We also keep reports, blocks, support requests, account/session and security records. Do not put sensitive information in your profile or support message.' },
+      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching and chat, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
+      { heading: '4. Photos and visibility', text: 'Profile content is visible to other KRAVE members as needed for the service. Profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve that image. Deleting a photo removes its stored object, but browser/CDN caches can take up to about an hour to expire.' },
+      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, and Resend for account-verification and password-reset emails. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
+      { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. Account deletion removes the account and associated profile, photos, likes and messages from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
+      { heading: '7. Security and contact', text: 'We use access controls and security measures intended to protect information, but no online service can guarantee absolute security. To request access, correction, deletion, or ask a privacy question, use the Contact & Privacy Requests page at /support. KRAVE App will review and respond to requests; please do not send passwords or identity documents through the form.' },
     ],
   },
   safety: {
     title: 'Safety Tips',
-    body: [
-      'Meet in a public place for your first catch-up and tell a friend where you are going.',
-      'Never send money to someone you have only met online.',
-      'Block and report anyone who makes you uncomfortable — it is instant and anonymous to them.',
-      'Keep personal details (address, workplace, bank info) private until you trust someone.',
-      'If you feel unsafe, leave and contact local authorities on 000 (Australia).',
+    sections: [
+      { heading: 'Meet thoughtfully', text: 'Meet in a public place for your first catch-up, tell a friend where you are going, and arrange your own transport.' },
+      { heading: 'Protect your information', text: 'Never send money to someone you have only met online. Keep your address, workplace, financial and identity details private until you trust someone.' },
+      { heading: 'Get help', text: 'Block and report anyone who makes you uncomfortable. If you feel unsafe in Australia, leave and contact emergency services on 000.' },
     ],
   },
 };
@@ -158,8 +159,13 @@ function LegalScreen({ kind, onBack }) {
       <div className="legal-card">
         <button className="btn-ghost" onClick={onBack}>← Back</button>
         <h2>{doc.title}</h2>
-        {doc.body.map((para, i) => <p key={i}>{para}</p>)}
-        <p className="legal-note">KRAVE is for adults 18+ only. Last updated Dec 2026.</p>
+        {doc.sections.map((section) => (
+          <section className="legal-section" key={section.heading}>
+            <h3>{section.heading}</h3>
+            <p>{section.text}</p>
+          </section>
+        ))}
+        <p className="legal-note">Version {LEGAL_VERSION} · Last updated 13 December 2026. These starter documents should be reviewed by an Australian privacy/legal professional before public launch.</p>
       </div>
     </div>
   );
@@ -321,6 +327,39 @@ function GoogleButton({ clientId, onCredential }) {
 }
 
 // ---------------- Auth ----------------
+function VerifyEmailScreen({ token, onDone, onShowLegal }) {
+  const [state, setState] = useState({ loading: true, error: '', done: false });
+  useEffect(() => {
+    let cancelled = false;
+    api.verifyEmail(token).then(() => {
+      if (!cancelled) setState({ loading: false, error: '', done: true });
+    }).catch((err) => {
+      if (!cancelled) setState({ loading: false, error: err.message, done: false });
+    });
+    return () => { cancelled = true; };
+  }, [token]);
+  return (
+    <div className="auth-screen">
+      <div className="auth-card">
+        <h2 className="auth-title">Verify your email</h2>
+        {state.loading ? <p className="auth-note">Checking your verification link…</p> : state.done ? (
+          <>
+            <p className="auth-note">Your email is verified. You can now log in to KRAVE.</p>
+            <button className="btn-primary btn-block" onClick={onDone}>Continue to log in</button>
+          </>
+        ) : (
+          <>
+            <div className="error">{state.error}</div>
+            <p className="auth-note">You can request a fresh link from the login screen using your account email.</p>
+            <button className="btn-ghost btn-block" onClick={onDone}>Back to login</button>
+          </>
+        )}
+        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => onShowLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => onShowLegal('privacy')}>Privacy</button></p>
+      </div>
+    </div>
+  );
+}
+
 function AuthScreen({ onAuth }) {
   const [mode, setMode] = useState('login');
   const [view, setView] = useState(() => window.location.pathname === '/support' ? 'support' : 'auth'); // auth | forgot | legal | support
@@ -328,19 +367,27 @@ function AuthScreen({ onAuth }) {
   const [resetToken] = useState(() => {
     try { return new URLSearchParams(window.location.hash.slice(1)).get('reset'); } catch { return null; }
   });
+  const [verificationToken, setVerificationToken] = useState(() => {
+    try { return new URLSearchParams(window.location.hash.slice(1)).get('verify'); } catch { return null; }
+  });
+  const [verificationEmail, setVerificationEmail] = useState('');
+  const [verificationNotice, setVerificationNotice] = useState('');
+  const [verificationNeeded, setVerificationNeeded] = useState(false);
+  const [verificationSending, setVerificationSending] = useState(false);
   const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', show_me: 'everyone', city: '', lat: '', lng: '', bio: '', interests: '' });
+  const [adultConfirmed, setAdultConfirmed] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoNote, setGeoNote] = useState('');
   const [googleClientId, setGoogleClientId] = useState('');
+  const [demoEnabled, setDemoEnabled] = useState(false);
   const [googleCredential, setGoogleCredential] = useState('');
   const [googleProfile, setGoogleProfile] = useState(null);
   const autoLocated = useRef(false);
-  const SHOW_DEMO = !import.meta.env.PROD;
   useEffect(() => {
-    getRuntimeConfig().then((c) => setGoogleClientId(c.googleClientId || ''));
+    getRuntimeConfig().then((c) => { setGoogleClientId(c.googleClientId || ''); setDemoEnabled(c.demoEnabled === true); });
   }, []);
   useEffect(() => {
     const syncSupportRoute = () => setView(window.location.pathname === '/support' ? 'support' : 'auth');
@@ -400,14 +447,29 @@ function AuthScreen({ onAuth }) {
     return { city, lat: form.lat || undefined, lng: form.lng || undefined };
   };
 
+  const resendVerification = async (email = form.email) => {
+    setVerificationSending(true);
+    setVerificationNotice('');
+    try {
+      await api.resendVerification(email);
+      setVerificationNotice('If this account needs verification, we requested a fresh email. Check your inbox and spam folder; if it does not arrive, try again later.');
+    } catch (err) {
+      setVerificationNotice(err.message);
+    }
+    setVerificationSending(false);
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setError('');
+    setVerificationNeeded(false);
+    setVerificationNotice('');
     try {
       let res;
       if (mode === 'google') {
-        if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
+        if (!adultConfirmed) throw new Error('Please confirm that you are 18 or older');
+        if (!agreed) throw new Error('Please accept the Terms of Service and Privacy Policy');
         const ageNum = form.age ? Number(form.age) : NaN;
         if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
         res = await api.googleAuth({
@@ -416,13 +478,15 @@ function AuthScreen({ onAuth }) {
           age: ageNum,
           gender: form.gender,
           show_me: form.show_me,
+          ageConfirmed: adultConfirmed,
           termsAccepted: agreed,
           bio: form.bio,
           interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
           ...locationPayload(),
         });
       } else if (mode === 'register') {
-        if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
+        if (!adultConfirmed) throw new Error('Please confirm that you are 18 or older');
+        if (!agreed) throw new Error('Please accept the Terms of Service and Privacy Policy');
         const ageNum = form.age ? Number(form.age) : NaN;
         if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
         res = await api.register({
@@ -432,6 +496,7 @@ function AuthScreen({ onAuth }) {
           age: ageNum,
           gender: form.gender,
           show_me: form.show_me,
+          ageConfirmed: adultConfirmed,
           termsAccepted: agreed,
           bio: form.bio,
           interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
@@ -440,9 +505,20 @@ function AuthScreen({ onAuth }) {
       } else {
         res = await api.login({ email: form.email, password: form.password });
       }
-      await onAuth(res.token);
+      if (res.verificationRequired) {
+        setVerificationEmail(res.email || form.email);
+        setVerificationNotice(res.emailSent === false
+          ? 'Your account is saved, but we could not send the email right now. Use the button below to request another link.'
+          : 'We sent a verification link. Please verify your email before logging in.');
+        setMode('login');
+        setForm((current) => ({ ...current, password: '' }));
+        setVerificationNeeded(false);
+      } else {
+        await onAuth(res.token);
+      }
     } catch (err) {
       setError(err.message);
+      setVerificationNeeded(err.code === 'EMAIL_NOT_VERIFIED');
     }
     setBusy(false);
   };
@@ -451,7 +527,7 @@ function AuthScreen({ onAuth }) {
     setBusy(true);
     setError('');
     try {
-      const res = await api.login({ email: 'demo@kraveapp.date', password: 'demo1234' });
+      const res = await api.demoLogin();
       await onAuth(res.token);
     } catch (err) {
       setError(err.message);
@@ -482,11 +558,22 @@ function AuthScreen({ onAuth }) {
     setMode('login');
     setGoogleCredential('');
     setGoogleProfile(null);
+    setAdultConfirmed(false);
     setAgreed(false);
     setError('');
   };
 
   if (view === 'support') return <SupportScreen onBack={() => { try { window.history.replaceState(null, '', '/'); } catch {} setView('auth'); }} />;
+  if (verificationToken) return <VerifyEmailScreen token={verificationToken} onDone={() => { try { window.history.replaceState(null, '', '/'); } catch {} setVerificationToken(null); }} onShowLegal={(kind) => { try { window.history.replaceState(null, '', '/'); } catch {} setVerificationToken(null); setLegalKind(kind); setView('legal'); }} />;
+  if (verificationEmail) return (
+    <div className="auth-screen"><div className="auth-card">
+      <h2 className="auth-title">Verify your email</h2>
+      <p className="auth-note">Your KRAVE account is ready, but you need to verify <strong>{verificationEmail}</strong> before you can log in. The link expires in 24 hours.</p>
+      {verificationNotice && <p className="auth-note">{verificationNotice}</p>}
+      <button className="btn-primary btn-block" onClick={() => resendVerification(verificationEmail)} disabled={verificationSending}>{verificationSending ? 'Sending…' : 'Resend verification email'}</button>
+      <button className="btn-ghost btn-block" onClick={() => { setVerificationEmail(''); setForm((current) => ({ ...current, email: verificationEmail })); setMode('login'); }}>Back to login</button>
+    </div></div>
+  );
   if (resetToken) {
     if (view === 'legal') return <LegalScreen kind={legalKind} onBack={() => setView('auth')} />;
     return <ResetPassword token={resetToken} onDone={() => { try { window.history.replaceState(null, '', '/'); } catch {} setView('auth'); }} onShowLegal={(k) => { setLegalKind(k); setView('legal'); }} />;
@@ -498,29 +585,32 @@ function AuthScreen({ onAuth }) {
     <div className="auth-screen">
       <div className="auth-glow" aria-hidden="true" />
       <div className="auth-hero">
-        <div className="hero-badge">🔥 New matches every day</div>
-        <img src="/banner.png" alt="KRAVE — Hookups, Party, Play" className="auth-banner" />
+        <div className="hero-badge">AFTER DARK, YOUR WAY</div>
+        <div className="auth-banner">
+          <img src="/krave-editorial.jpg" alt="Friends laughing together at a rooftop gathering after dark" />
+          <div className="auth-banner-copy"><span className="auth-banner-brand">KRAVE<span>.</span></span><span className="auth-banner-tagline">Hookup, Party, Play!</span></div>
+        </div>
       </div>
       <div className="landing">
-        <h1 className="landing-title">Meet someone<br /><span className="text-gradient">worth staying in for.</span></h1>
-        <p className="landing-sub">Swipe through real people near you, match instantly, and turn a spark into plans tonight. Free, 18+, and built for real connections.</p>
+        <h1 className="landing-title">Good people.<br /><span className="text-gradient">Better nights.</span></h1>
+        <p className="landing-sub">Meet your kind of people, find a spark, and make plans for tonight. Here for a hookup, a party, or seeing where the night goes? Start with a hello.</p>
         <div className="landing-points">
-          <div className="landing-point"><span className="lp-icon">🧭</span><strong>Nearby</strong><small>Real people in your suburb</small></div>
-          <div className="landing-point"><span className="lp-icon">💬</span><strong>Instant chat</strong><small>No waiting around</small></div>
-          <div className="landing-point"><span className="lp-icon">🔥</span><strong>Real matches</strong><small>Only when it&rsquo;s mutual</small></div>
+          <div className="landing-point"><span className="lp-icon">01</span><strong>Meet</strong><small>Find your kind of people</small></div>
+          <div className="landing-point"><span className="lp-icon">02</span><strong>Party</strong><small>Make plans around town</small></div>
+          <div className="landing-point"><span className="lp-icon">03</span><strong>Play</strong><small>Keep it fun and mutual</small></div>
         </div>
         <div className="landing-cta-row">
-          <span className="landing-pill">Free to join</span>
+          <span className="landing-pill">Hookup, Party, Play!</span>
           <span className="landing-pill">18+ only</span>
-          <span className="landing-pill">Swipe &amp; match</span>
+          <span className="landing-pill">Free to join</span>
         </div>
-        <p className="landing-install">📱 <strong>Install:</strong> tap Share → “Add to Home Screen” (iPhone) or menu → “Install app” (Android).</p>
+        <p className="landing-install"><strong>Take KRAVE with you:</strong> add it to your home screen from your browser menu.</p>
       </div>
       <div className="auth-card">
         {mode !== 'google' && (
           <div className="auth-tabs">
-            <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Log in</button>
-            <button className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Sign up</button>
+            <button className={mode === 'login' ? 'active' : ''} onClick={() => { setAdultConfirmed(false); setAgreed(false); setMode('login'); }}>Log in</button>
+            <button className={mode === 'register' ? 'active' : ''} onClick={() => { setAdultConfirmed(false); setAgreed(false); setMode('register'); }}>Sign up</button>
           </div>
         )}
         {mode === 'google' ? (
@@ -536,7 +626,7 @@ function AuthScreen({ onAuth }) {
             <>
               <label>Name<input value={form.name} onChange={(e) => set('name', e.target.value)} required placeholder="Your first name" /></label>
               <div className="form-row">
-                <label>Age<input type="number" min="18" max="99" value={form.age} onChange={(e) => set('age', e.target.value)} placeholder="29" /></label>
+                <label>Age<input type="number" min="18" max="99" step="1" required value={form.age} onChange={(e) => set('age', e.target.value)} placeholder="18 or older" /></label>
                 <label>Gender
                   <select value={form.gender} onChange={(e) => set('gender', e.target.value)}>
                     <option value="">Prefer not to say</option>
@@ -582,12 +672,20 @@ function AuthScreen({ onAuth }) {
             </>
           )}
           {(mode === 'register' || mode === 'google') && (
-            <label className="check-row">
-              <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} required />
-              <span>I confirm I am 18+ and agree to the <button type="button" className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> & <button type="button" className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy Policy</button></span>
-            </label>
+            <div className="consent-checks">
+              <label className="check-row">
+                <input type="checkbox" checked={adultConfirmed} onChange={(e) => setAdultConfirmed(e.target.checked)} required />
+                <span>I confirm that I am 18 years of age or older.</span>
+              </label>
+              <label className="check-row">
+                <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} required />
+                <span>I have read and agree to the <button type="button" className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms of Service</button> and <button type="button" className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy Policy</button>.</span>
+              </label>
+            </div>
           )}
           {error && <div className="error">{error}</div>}
+          {verificationNotice && verificationNeeded && <p className="auth-note">{verificationNotice}</p>}
+          {verificationNeeded && <button type="button" className="btn-ghost btn-block" onClick={() => resendVerification(form.email)} disabled={verificationSending}>{verificationSending ? 'Sending…' : 'Resend verification email'}</button>}
           <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}</button>
           {mode === 'google' && (
             <button type="button" className="btn-ghost btn-block" onClick={cancelGoogle}>Cancel</button>
@@ -596,10 +694,10 @@ function AuthScreen({ onAuth }) {
         {mode === 'login' && (
           <button className="btn-ghost btn-block" onClick={() => setView('forgot')}>Forgot password?</button>
         )}
-        {SHOW_DEMO && (
+        {demoEnabled && (
           <>
             <button className="btn-ghost btn-block" onClick={demo} disabled={busy}>▶ Try the demo account</button>
-            <p className="auth-note">Demo: demo@kraveapp.date / demo1234 · build 3</p>
+            <p className="auth-note">Development preview · seeded profiles and messages</p>
           </>
         )}
         <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button> · <button className="link-btn" onClick={() => { window.history.pushState(null, '', '/support'); setView('support'); }}>Contact &amp; privacy requests</button></p>
@@ -710,7 +808,7 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
         <div className="discover-tools">
           {quota.remaining != null && (
             <span className={`swipe-quota ${quota.remaining === 0 ? 'out' : quota.remaining <= 5 ? 'low' : ''}`}>
-              ⚡ {quota.remaining} left
+              {quota.remaining} introductions left
             </span>
           )}
           <button className="btn-ghost btn-small" onClick={() => setShowFilters((s) => !s)}>⚙ Filters</button>
@@ -733,8 +831,8 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
 
       {quota.remaining === 0 && (
         <div className="swipe-limit">
-          <strong>You&rsquo;re out of swipes for today</strong>
-          <span>{quota.limit} swipes every 24 hours{quota.resetAt ? ` — resets in ${timeLeft(quota.resetAt)}` : ''}. Come back tomorrow to keep matching.</span>
+          <strong>Your daily introductions are complete</strong>
+          <span>Your allowance refreshes in 24 hours{quota.resetAt ? ` — ${timeLeft(quota.resetAt)} remaining` : ''}.</span>
         </div>
       )}
 
@@ -742,7 +840,7 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
         <div className="empty">Finding people near you…</div>
       ) : !top ? (
         <div className="empty">
-          <div className="empty-emoji">🎉</div>
+          <div className="empty-emoji">✧</div>
           <h3>You're all caught up</h3>
           <p>No more people nearby right now. Try widening your filters or check back later.</p>
           <button className="btn-primary" onClick={() => { setFilters({ maxDistance: 100, minAge: 18, maxAge: 99 }); setDraft({ maxDistance: 100, minAge: 18, maxAge: 99 }); }}>Show everyone within 100 km</button>
@@ -767,7 +865,7 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
             >
-              <div className="stamp stamp-like" style={{ opacity: drag.x > 20 ? Math.min(1, drag.x / 80) : 0 }}>LIKE</div>
+              <div className="stamp stamp-like" style={{ opacity: drag.x > 20 ? Math.min(1, drag.x / 80) : 0 }}>INTERESTED</div>
               <div className="stamp stamp-pass" style={{ opacity: drag.x < -20 ? Math.min(1, -drag.x / 80) : 0 }}>PASS</div>
               <div className="card-photo">
                 <PhotoCarousel photos={top.photos} name={top.name} className="card-carousel" />
@@ -801,10 +899,10 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
             </div>
           </div>
           <div className="actions">
-            <button className="btn-pass" onClick={() => swipe('pass')} disabled={quota.remaining === 0} aria-label="Pass">✕</button>
-            <button className="btn-like" onClick={() => swipe('like')} disabled={quota.remaining === 0} aria-label="Like">♥</button>
+            <button className="btn-pass" onClick={() => swipe('pass')} disabled={quota.remaining === 0} aria-label="Pass">×</button>
+            <button className="btn-like" onClick={() => swipe('like')} disabled={quota.remaining === 0} aria-label="Like">✦</button>
           </div>
-          <p className="hint">{quota.remaining === 0 ? 'Swipe limit reached — resets in a few hours' : 'Drag the card or tap ♥ / ✕'}</p>
+          <p className="hint">{quota.remaining === 0 ? 'Your daily allowance has been reached' : 'Move through profiles at your own pace'}</p>
           {safetyFor && (
             <SafetySheet
               user={safetyFor}
@@ -825,28 +923,22 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
 
 function MatchCelebration({ me, user, onClose, onMessage, onViewProfile }) {
   if (!user) return null;
-  const confetti = Array.from({ length: 34 }, (_, i) => i);
   return (
     <div className="match-celebration-overlay" onClick={onClose}>
-      <div className="match-confetti" aria-hidden="true">
-        {confetti.map((i) => (
-          <i key={i} style={{ '--i': i, '--x': `${(i * 37) % 100}%`, '--delay': `${(i % 9) * 0.07}s` }} />
-        ))}
-      </div>
       <section className="match-celebration" role="dialog" aria-modal="true" aria-labelledby="match-celebration-title" onClick={(e) => e.stopPropagation()}>
-        <button className="match-celebration-close" onClick={onClose} aria-label="Close match celebration">✕</button>
-        <div className="match-eyebrow">✨ THE FEELING IS MUTUAL ✨</div>
-        <h2 id="match-celebration-title">IT'S A MATCH!</h2>
+        <button className="match-celebration-close" onClick={onClose} aria-label="Close connection notice">×</button>
+        <div className="match-eyebrow">THE VIBE IS MUTUAL</div>
+        <h2 id="match-celebration-title">You two clicked.</h2>
         <div className="match-portrait-pair">
           <div className="match-portrait match-portrait-me"><Avatar user={me} size={98} /></div>
-          <span className="match-heart-burst" aria-hidden="true">♥</span>
+          <span className="match-connector" aria-hidden="true">&amp;</span>
           <button className="match-portrait match-portrait-them" onClick={onViewProfile} aria-label={`View ${user.name}'s profile`}><Avatar user={user} size={98} /></button>
         </div>
-        <p className="match-caption">You and <strong>{user.name}</strong> liked each other.</p>
-        <p className="match-subcaption">A little spark just turned into something mutual.</p>
-        <button className="btn-primary btn-block match-message-button" onClick={onMessage}>Say hello 💬</button>
+        <p className="match-caption">You and <strong>{user.name}</strong> are both interested.</p>
+        <p className="match-subcaption">Now see where the conversation goes.</p>
+        <button className="btn-primary btn-block match-message-button" onClick={onMessage}>Say hello</button>
         <button className="btn-ghost btn-block" onClick={onViewProfile}>View {user.name}'s profile</button>
-        <button className="match-keep-going" onClick={onClose}>Keep discovering</button>
+        <button className="match-keep-going" onClick={onClose}>Continue browsing</button>
       </section>
     </div>
   );
@@ -1026,7 +1118,7 @@ function SearchScreen({ me, onOpenProfile }) {
                     ? <img src={u.avatar_url} alt={u.name} />
                     : <div className="search-card-initial">{u.name[0]}</div>}
                   {u.online && <span className="online-dot search-online" title="Active now" />}
-                  {u.my_action === 'like' && <span className="search-badge liked">♥</span>}
+                  {u.my_action === 'like' && <span className="search-badge liked">✦</span>}
                   {u.my_action === 'pass' && <span className="search-badge passed">✕</span>}
                   {u.distance_km != null && <span className="search-distance">{u.distance_km} km</span>}
                 </div>
@@ -1096,11 +1188,11 @@ function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy }) {
           ) : user._source === 'match' ? (
             <button className="btn-primary btn-block" onClick={onMessage}>Open your chat with {user.name}</button>
           ) : user.my_action === 'like' ? (
-            <div className="sheet-liked-state">💘 You liked {user.name} — waiting for them to like back</div>
+            <div className="sheet-liked-state">You&rsquo;ve expressed interest in {user.name}.</div>
           ) : (
             <>
               <button className="btn-pass" onClick={onPass} disabled={busy} aria-label="Pass">✕</button>
-              <button className="btn-like" onClick={onLike} disabled={busy} aria-label="Like">♥</button>
+              <button className="btn-like" onClick={onLike} disabled={busy} aria-label="Like">✦</button>
             </>
           )}
         </div>
@@ -1220,10 +1312,10 @@ function LikesScreen({ onLikedBack, onGoDiscover, onOpenProfile }) {
   if (!likes.length) {
     return (
       <div className="empty">
-        <div className="empty-emoji">🔥</div>
-        <h3>No likes yet</h3>
-        <p>People who swipe right on you will show up here so you can match back instantly.</p>
-        <button className="btn-primary" style={{ marginTop: 14 }} onClick={onGoDiscover}>Start swiping</button>
+        <div className="empty-emoji">✧</div>
+        <h3>No new interest yet</h3>
+        <p>When someone likes your profile, you&rsquo;ll find them here.</p>
+        <button className="btn-primary" style={{ marginTop: 14 }} onClick={onGoDiscover}>Explore profiles</button>
       </div>
     );
   }
@@ -1246,7 +1338,7 @@ function LikesScreen({ onLikedBack, onGoDiscover, onOpenProfile }) {
               <button className="like-profile-link" onClick={() => onOpenProfile(u, 'likes')}>View profile ↗</button>
               <div className="like-card-actions">
                 <button className="btn-pass-sm" onClick={() => pass(u)} disabled={busyId === u.id}>✕</button>
-                <button className="btn-like-sm" onClick={() => likeBack(u)} disabled={busyId === u.id}>♥</button>
+                <button className="btn-like-sm" onClick={() => likeBack(u)} disabled={busyId === u.id}>✦</button>
               </div>
             </div>
           </div>
@@ -1261,9 +1353,9 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
   if (!matches.length) {
     return (
       <div className="empty">
-        <div className="empty-emoji">💬</div>
+        <div className="empty-emoji">◌</div>
         <h3>No matches yet</h3>
-        <p>When you and someone else both swipe right, you'll match and can start chatting here.</p>
+        <p>When an introduction is mutual, your conversations will appear here.</p>
       </div>
     );
   }
@@ -1407,60 +1499,19 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
   const [legal, setLegal] = useState(null);
   const [maxPhotos, setMaxPhotos] = useState(6);
   const [isAdmin, setIsAdmin] = useState(false);
-  const [adminReports, setAdminReports] = useState([]);
-  const [adminError, setAdminError] = useState('');
-  const [adminPhotoTarget, setAdminPhotoTarget] = useState(null);
-  const [adminPhotos, setAdminPhotos] = useState([]);
-  const [adminPhotosLoading, setAdminPhotosLoading] = useState(false);
-  const [adminSupportRequests, setAdminSupportRequests] = useState([]);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   useEffect(() => {
     getRuntimeConfig().then((c) => { if (Number(c.maxPhotos) > 0) setMaxPhotos(Number(c.maxPhotos)); });
   }, []);
   useEffect(() => {
-    Promise.all([api.adminReports(), api.adminSupportRequests()])
-      .then(([reports, requests]) => { setIsAdmin(true); setAdminReports(reports); setAdminSupportRequests(requests); })
-      .catch(() => setIsAdmin(false));
+    api.adminReports().then(() => setIsAdmin(true)).catch(() => setIsAdmin(false));
   }, []);
-  const resolveReport = async (id) => { try { await api.adminResolveReport(id); setAdminReports((rs) => rs.map((r) => r.id === id ? { ...r, resolved: 1 } : r)); } catch (e) { setAdminError(e.message); } };
-  const banUser = async (id) => { if (!window.confirm('Ban this user? They will be suspended immediately.')) return; try { await api.adminBan(id); } catch (e) { setAdminError(e.message); } };
-  const unbanUser = async (id) => { try { await api.adminUnban(id); } catch (e) { setAdminError(e.message); } };
-  const reviewUserPhotos = async (userId) => {
-    if (adminPhotoTarget === userId) { setAdminPhotoTarget(null); setAdminPhotos([]); return; }
-    setAdminError('');
-    setAdminPhotoTarget(userId);
-    setAdminPhotos([]);
-    setAdminPhotosLoading(true);
-    try { setAdminPhotos(await api.adminUserPhotos(userId)); }
-    catch (e) { setAdminError(e.message); }
-    finally { setAdminPhotosLoading(false); }
-  };
-  const removeAdminPhoto = async (userId, photo) => {
-    if (!window.confirm('Remove this photo from the reported profile? This cannot be undone.')) return;
-    setAdminError('');
-    try {
-      await api.adminDeleteUserPhoto(userId, photo.id);
-      setAdminPhotos((photos) => photos.filter((p) => p.id !== photo.id));
-    } catch (e) { setAdminError(e.message); }
-  };
-  const resolveSupportRequest = async (id) => {
-    try {
-      await api.adminResolveSupportRequest(id);
-      setAdminSupportRequests((rows) => rows.map((row) => row.id === id ? { ...row, status: 'resolved' } : row));
-    } catch (e) { setAdminError(e.message); }
-  };
-  const deleteSupportRequest = async (id) => {
-    if (!window.confirm('Permanently delete this support request?')) return;
-    try {
-      await api.adminDeleteSupportRequest(id);
-      setAdminSupportRequests((rows) => rows.filter((row) => row.id !== id));
-    } catch (e) { setAdminError(e.message); }
-  };
   const deleteAccount = async () => {
     if (!window.confirm('Delete your account? This removes your profile, photos, likes and messages permanently.')) return;
     if (!window.confirm('Are you sure? This cannot be undone.')) return;
     try { await api.deleteAccount(); onLogout(); }
-    catch (e) { alert(e.message); }
+    catch (err) { alert(err.message); }
   };
   const [form, setForm] = useState({
     name: me.name || '',
@@ -1591,7 +1642,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
           <span className="gallery-count">{(me.photos || []).length}/{maxPhotos}</span>
         </div>
         {!(me.photos || []).length && (
-          <div className="photo-nudge">Add a photo — profiles with photos get far more matches 💘</div>
+          <div className="photo-nudge">Add a profile photo to help others recognise you.</div>
         )}
         <div className="gallery-grid">
           {(me.photos || []).map((url, i) => (
@@ -1656,48 +1707,10 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
         </div>
         {legal && <LegalScreen kind={legal} onBack={() => setLegal(null)} />}
         {supportOpen && <SupportScreen onBack={() => setSupportOpen(false)} />}
-        {isAdmin && (
-          <div className="admin-box">
-            <h3>🛡️ Admin — Reports</h3>
-            {adminError && <div className="error">{adminError}</div>}
-            {adminReports.length === 0 && <p className="auth-note">No reports.</p>}
-            {adminReports.map((r) => (
-              <div key={r.id} className="admin-row">
-                <div><strong>{r.reported_name}</strong> ({r.reported_email}) — {r.reason}{r.details ? `: ${r.details}` : ''} {r.resolved ? '✅' : ''}</div>
-                <div className="admin-actions">
-                  {!r.resolved && <button className="btn-ghost" onClick={() => resolveReport(r.id)}>Resolve</button>}
-                  <button className="btn-ghost" onClick={() => reviewUserPhotos(r.reported_id)}>{adminPhotoTarget === r.reported_id ? 'Hide photos' : 'Review photos'}</button>
-                  <button className="btn-ghost" onClick={() => banUser(r.reported_id)}>Ban</button>
-                  <button className="btn-ghost" onClick={() => unbanUser(r.reported_id)}>Unban</button>
-                </div>
-                {adminPhotoTarget === r.reported_id && (
-                  <div className="admin-photo-list">
-                    {adminPhotosLoading && <p className="auth-note">Loading photos…</p>}
-                    {!adminPhotosLoading && adminPhotos.length === 0 && <p className="auth-note">No uploaded photos on this profile.</p>}
-                    {adminPhotos.map((photo) => (
-                      <div className="admin-photo" key={photo.id}>
-                        <a href={photo.url} target="_blank" rel="noreferrer"><img src={photo.url} alt={`${r.reported_name}'s profile`} /></a>
-                        <div>{photo.is_avatar ? 'Profile photo' : 'Gallery photo'} <button className="btn-ghost btn-small danger-ghost" onClick={() => removeAdminPhoto(r.reported_id, photo)}>Remove</button></div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-            <h4 className="admin-subheading">Contact &amp; privacy requests</h4>
-            {adminSupportRequests.length === 0 && <p className="auth-note">No support requests.</p>}
-            {adminSupportRequests.map((request) => (
-              <div className="admin-row" key={`support-${request.id}`}>
-                <div><strong>{request.category}</strong> · {request.name || 'No name'} · {request.email} · {timeAgo(request.created_at)}{request.status === 'resolved' ? ' · Reviewed' : ''}</div>
-                <p className="admin-request-message">{request.message}</p>
-                <div className="admin-actions">
-                  {request.status !== 'resolved' && <button className="btn-ghost" onClick={() => resolveSupportRequest(request.id)}>Mark reviewed</button>}
-                  <button className="btn-ghost danger-ghost" onClick={() => deleteSupportRequest(request.id)}>Delete request</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {isAdmin && <button className="moderation-launch" onClick={() => setAdminOpen(true)}>
+          <span className="moderation-launch-icon">🛡</span><span><strong>Moderation console</strong><small>Reports, member accounts and support inbox</small></span><span className="moderation-launch-arrow">→</span>
+        </button>}
+        {adminOpen && <AdminPanel onClose={() => setAdminOpen(false)} />}
         <button className="btn-danger btn-block" onClick={onLogout}>Log out</button>
         <button className="btn-ghost btn-block danger-ghost" onClick={deleteAccount}>Delete my account & data</button>
       </div>
@@ -1834,7 +1847,7 @@ export default function App() {
             <header className="app-header">
               <div className="logo">KRAVE<span className="logo-dot">.</span></div>
               {me.incoming_likes > 0 && (
-                <button className="likes-pill" onClick={() => setTab('likes')}>🔥 {me.incoming_likes} liked you</button>
+                <button className="likes-pill" onClick={() => setTab('likes')}>✧ {me.incoming_likes} new likes</button>
               )}
             </header>
             <main className="app-main">
@@ -1853,9 +1866,9 @@ export default function App() {
             <nav className="tabbar">
               <button className={tab === 'discover' ? 'active' : ''} onClick={() => setTab('discover')}>🧭<span>Discover</span></button>
               <button className={tab === 'search' ? 'active' : ''} onClick={() => setTab('search')}>🔍<span>Search</span></button>
-              <button className={tab === 'likes' ? 'active' : ''} onClick={() => setTab('likes')}>🔥<span>Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
-              <button className={tab === 'matches' ? 'active' : ''} onClick={() => setTab('matches')}>💬<span>Matches{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
-              <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>👤<span>Profile</span></button>
+              <button className={tab === 'likes' ? 'active' : ''} onClick={() => setTab('likes')}>✧<span>Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
+              <button className={tab === 'matches' ? 'active' : ''} onClick={() => setTab('matches')}>◌<span>Matches{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
+              <button className={tab === 'profile' ? 'active' : ''} onClick={() => setTab('profile')}>○<span>Profile</span></button>
             </nav>
           </>
         )}

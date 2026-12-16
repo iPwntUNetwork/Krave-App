@@ -1,4 +1,4 @@
-# KRAVE — Hookups • Party • Play
+# KRAVE — Hookup, Party, Play!
 
 Location-based social app — profiles, photo galleries, nearby discovery, matching, real-time chat, and safety tools.
 
@@ -29,6 +29,13 @@ KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R
    Keep `DATABASE_URL` blank to use PostgreSQL bundled in the app image; keep `SEED_ON_EMPTY=false`. Set `STORAGE_DRIVER=r2`, `R2_BUCKET`, and `R2_PUBLIC_URL=https://images.kraveapp.date`. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network. Production startup refuses to use local disk for profile images.
 5. Set Cloudflare SSL/TLS mode to **Full (strict)** after Caddy has a valid origin certificate. Verify `https://kraveapp.date/api/health` reports PostgreSQL and `storage: "r2"`; verify a test image loads from `https://images.kraveapp.date`.
 
+   ```bash
+   dig +short kraveapp.date
+   curl -Iv https://kraveapp.date/api/health   # TLS certificate validation + HTTP response
+   curl -fsS https://kraveapp.date/api/health
+   docker compose logs --tail=100 caddy app
+   ```
+
 The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. R2 stores new profile photos. Back up PostgreSQL and R2 data appropriately; a Docker volume alone is not a backup.
 
 ### Operations
@@ -40,9 +47,23 @@ curl -fsS https://kraveapp.date/api/health
 BACKUP_DIR=/backups ./scripts/backup.sh
 ```
 
+### Uptime checks and logs
+
+The app container has a Docker health check, and `/api/health` returns database/storage status. After DNS and HTTPS are live, configure an external uptime monitor (for example UptimeRobot or a self-hosted Uptime Kuma) to request `https://kraveapp.date/api/health` every 1–5 minutes and alert if it is not HTTP 200. This workspace cannot configure an external monitor or verify the public host before VPS deployment.
+
+Caddy access logs and application warnings/errors are available with `docker compose logs --tail=100 app caddy`. Use `docker compose ps` to check container health; logs are written to container stdout/stderr and should be rotated/retained by the VPS logging setup.
+
+### Abuse protection
+
+Signup, login, Google auth and password-reset endpoints share an in-memory limit of 30 attempts per IP per 15 minutes. Email-verification resends are limited to 3 per IP and per email address per hour. Reports and support submissions have additional limits. Each account can make 25 new swipes in a rolling 24-hour window by default; set `SWIPE_LIMIT` to change it. These in-process limits reset when the app restarts and are intended for the single-instance VPS deployment, not a multi-instance cluster.
+
+New email/password accounts cannot log in until they click a single-use verification link sent through Resend; the link expires after 24 hours. Users can request a fresh link on the signup confirmation screen or after a blocked login. Google sign-ins rely on Google's verified-email claim. Existing email/password accounts without a verification timestamp must verify once; they can request a link after their first blocked login.
+
+Passwords are checked in memory and stored only as salted bcrypt hashes (cost 12); request logging does not record request bodies. Password-reset updates also write a bcrypt hash, never the submitted password. Seed accounts receive random throwaway credentials and only their hashes are persisted. Passwordless demo login is available only when the non-production demo runner explicitly enables it.
+
 ## 💻 Run locally
 
-To get a realistic seeded demo backed by PostgreSQL (sample account: `demo@kraveapp.date` / `demo1234`):
+To get a realistic seeded demo backed by PostgreSQL, use the development-only **Try the demo account** button after it starts:
 
 ```bash
 cd server && npm install && npm run demo
@@ -63,6 +84,11 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `DATABASE_SSL` | `true` | Set `false` for local/Docker Postgres. |
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
 | `GOOGLE_CLIENT_ID` | *(unset)* | Public Google OAuth Web Client ID. When set, shows "Continue with Google". Add your site URL as an authorized JavaScript origin in Google Cloud. |
+| `ADMIN_EMAILS` | *(unset)* | Comma-separated account emails allowed into the moderation console. Set this before deployment; admins sign in with those accounts. |
+| `RESEND_API_KEY` | *(unset)* | Required in production for verification and password-reset email. |
+| `EMAIL_FROM` | *(unset)* | Sender address/name on a verified Resend domain. |
+| `APP_URL` | `https://kraveapp.date` | Public base URL used in account-verification and password-reset links. |
+| `SWIPE_LIMIT` | `25` | New swipes allowed per account in a rolling 24-hour period. |
 | `PORT` | `3000` | Internal app port, proxied by Caddy in the VPS Compose setup. |
 | `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
 | `UPLOADS_DIR` | `server/public/uploads` | Legacy/local upload directory. R2 is required in production. |
@@ -81,6 +107,10 @@ Google sign-in is currently **off**. To enable it:
 2. Add **Authorized JavaScript origins**: `https://kraveapp.date` (add `http://localhost:5173` for local dev). No redirect URI is needed for the ID-token button flow.
 3. Set `GOOGLE_CLIENT_ID=<your client id>` and `GOOGLE_AUTH_ENABLED=true` in `.env`, then run `docker compose up -d`.
 4. New Google users complete the 18+ age, gender, location and Terms step before their account is created.
+
+### Moderation console
+
+Set `ADMIN_EMAILS=admin1@example.com,admin2@example.com` in the VPS `.env`. Each admin must sign in with a matching KRAVE account; the Profile page then shows **Moderation console**. It contains open/reviewed reports, member search, photo review/removal, temporary or permanent suspension, and the support/privacy inbox. Temporary suspensions expire automatically; lifting a suspension revokes sessions and the member must sign in again. Monitor the support inbox manually because requests do not send email notifications.
 
 **Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
@@ -101,7 +131,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 
 ## Features
 
-- **Auth** — email/password with bcrypt, JWT sessions (30 days), bearer token passed in the Authorization header
+- **Auth** — email/password with bcrypt and mandatory email verification, 24-hour single-use confirmation links, verified Google sign-in, and JWT sessions (7 days)
 - **Profiles** — name, age, gender, bio, interests, suburb, GPS; **"Show me"** preference (everyone / women / men / non-binary)
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels; production uploads go to Cloudflare R2 and are served from its custom CDN domain
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
@@ -162,7 +192,7 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 
 1. **Photo moderation & verification** — automated NSFW scanning and selfie verification
 2. **Redis adapter** for Socket.io when running multiple app instances
-3. **Email verification** — password reset is implemented; account verification is not
+3. **Production email deliverability** — account verification and password reset use Resend; confirm delivery, inbox placement, and sender-domain configuration.
 4. **Legal review** — 18+ terms and privacy policy should be reviewed for launch
 
 ---

@@ -1,4 +1,5 @@
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const db = require('./db');
 
 // Engine-agnostic timestamp: SQLite wants 'YYYY-MM-DD HH:MM:SS',
@@ -8,38 +9,38 @@ function hoursAgo(h) {
 }
 
 const users = [
-  // Demo account — email: demo@kraveapp.date / password: demo1234
-  { email: 'demo@kraveapp.date', password: 'demo1234', name: 'Alex', age: 29, gender: 'Male',
+  // Development-only sample profiles; all seed credentials are random and discarded.
+  { email: 'demo@kraveapp.date', name: 'Alex', age: 29, gender: 'Male',
     bio: 'Just moved to Melbourne and loving it so far. Always up for a coffee, a gallery wander, or a weekend hike.',
     interests: ['Coffee', 'Live music', 'Hiking', 'Photography'], lat: -37.8136, lng: 144.9631, city: 'Melbourne CBD', avatar_url: '' },
-  { email: 'maya@example.com', password: 'password123', name: 'Maya', age: 27, gender: 'Female',
+  { email: 'maya@example.com', name: 'Maya', age: 27, gender: 'Female',
     bio: 'Illustrator and plant mum. I make zines, drink too much matcha, and I\'m always looking for new people to explore the city with.',
     interests: ['Art', 'Coffee', 'Markets', 'Books'], lat: -37.7982, lng: 144.9784, city: 'Fitzroy', avatar_url: '/avatars/avatar1.jpg' },
-  { email: 'jack@example.com', password: 'password123', name: 'Jack', age: 31, gender: 'Male',
+  { email: 'jack@example.com', name: 'Jack', age: 31, gender: 'Male',
     bio: 'Software dev by day, amateur chef by night. Looking for someone to split dumplings and bad puns with.',
     interests: ['Food', 'Tech', 'Cycling', 'Comedy'], lat: -37.7651, lng: 144.9606, city: 'Brunswick', avatar_url: '/avatars/avatar2.jpg' },
-  { email: 'zoe@example.com', password: 'password123', name: 'Zoe', age: 32, gender: 'Female',
+  { email: 'zoe@example.com', name: 'Zoe', age: 32, gender: 'Female',
     bio: 'Yoga teacher, dog person, and part-time trivia champion. Let\'s find the best brunch spot in Richmond.',
     interests: ['Yoga', 'Dogs', 'Trivia', 'Brunch'], lat: -37.8246, lng: 144.9937, city: 'Richmond', avatar_url: '/avatars/avatar3.jpg' },
-  { email: 'liam@example.com', password: 'password123', name: 'Liam', age: 28, gender: 'Male',
+  { email: 'liam@example.com', name: 'Liam', age: 28, gender: 'Male',
     bio: 'Musician and surfer. I play in a band you\'ve probably never heard of. Keen to meet people who like live gigs.',
     interests: ['Music', 'Surfing', 'Gigs', 'Vinyl'], lat: -37.8386, lng: 144.9923, city: 'South Yarra', avatar_url: '/avatars/avatar4.jpg' },
-  { email: 'emma@example.com', password: 'password123', name: 'Emma', age: 25, gender: 'Female',
+  { email: 'emma@example.com', name: 'Emma', age: 25, gender: 'Female',
     bio: 'Nurse, sunset chaser, and hopeless karaoke enthusiast. New to St Kilda and keen to make friends.',
     interests: ['Karaoke', 'Beaches', 'Sunsets', 'Dancing'], lat: -37.8678, lng: 144.9769, city: 'St Kilda', avatar_url: '/avatars/avatar5.jpg' },
-  { email: 'noah@example.com', password: 'password123', name: 'Noah', age: 38, gender: 'Male',
+  { email: 'noah@example.com', name: 'Noah', age: 38, gender: 'Male',
     bio: 'Dad of two, craft beer enthusiast, and recovering footy tragic. Looking for good conversation and great coffee.',
     interests: ['Craft beer', 'Coffee', 'AFL', 'BBQ'], lat: -37.7667, lng: 144.9972, city: 'Northcote', avatar_url: '/avatars/avatar6.jpg' },
-  { email: 'mia@example.com', password: 'password123', name: 'Mia', age: 29, gender: 'Female',
+  { email: 'mia@example.com', name: 'Mia', age: 29, gender: 'Female',
     bio: 'Marketing manager by day, salsa dancer by night. I\'ll teach you to dance if you teach me to cook.',
     interests: ['Dancing', 'Travel', 'Wine', 'Cooking'], lat: -37.85, lng: 144.99, city: 'Prahran', avatar_url: '/avatars/avatar7.jpg' },
-  { email: 'ethan@example.com', password: 'password123', name: 'Ethan', age: 26, gender: 'Male',
+  { email: 'ethan@example.com', name: 'Ethan', age: 26, gender: 'Male',
     bio: 'Climber, gamer, and weekend road-tripper. Always down for a climbing session or a late-night ramen run.',
     interests: ['Climbing', 'Gaming', 'Road trips', 'Ramen'], lat: -37.8014, lng: 144.9014, city: 'Footscray', avatar_url: '/avatars/avatar8.jpg' },
-  { email: 'olivia@example.com', password: 'password123', name: 'Olivia', age: 30, gender: 'Female',
+  { email: 'olivia@example.com', name: 'Olivia', age: 30, gender: 'Female',
     bio: 'Bookworm and film buff. I run a little book club and I\'m always up for a cinema night.',
     interests: ['Books', 'Film', 'Book club', 'Tea'], lat: -37.8067, lng: 144.968, city: 'Carlton', avatar_url: '/avatars/avatar9.jpg' },
-  { email: 'lucas@example.com', password: 'password123', name: 'Lucas', age: 33, gender: 'Male',
+  { email: 'lucas@example.com', name: 'Lucas', age: 33, gender: 'Male',
     bio: 'Architect who loves architecture tours, espresso, and long bike rides along the Yarra.',
     interests: ['Cycling', 'Architecture', 'Espresso', 'Museums'], lat: -37.815, lng: 144.97, city: 'Melbourne CBD', avatar_url: '/avatars/avatar10.jpg' },
 ];
@@ -65,9 +66,9 @@ async function seed() {
   const ids = {};
   for (const u of users) {
     const info = await db.run(
-      `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [u.email, bcrypt.hashSync(u.password, 10), u.name, u.age, u.gender, u.bio,
+      `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, avatar_url, email_verified_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+      [u.email, bcrypt.hashSync(crypto.randomBytes(32).toString('hex'), 12), u.name, u.age, u.gender, u.bio,
        JSON.stringify(u.interests), u.lat, u.lng, u.city, u.avatar_url]
     );
     ids[u.name] = info.lastInsertRowid;
@@ -114,7 +115,7 @@ if (require.main === module) {
   (async () => {
     if (db.engine === 'postgres') await db.migrate();
     await seed();
-    console.log(`Seed complete (${db.engine}). Demo login: demo@kraveapp.date / demo1234`);
+    console.log(`Seed complete (${db.engine}). Use the development-only demo button to preview the app.`);
     await db.close();
   })().catch((e) => { console.error('Seed failed:', e); process.exit(1); });
 }

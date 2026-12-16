@@ -52,6 +52,7 @@ try {
   const env = {
     ...process.env,
     NODE_ENV: 'development',
+    DEMO_AUTH_ENABLED: 'true',
     PORT: process.env.PORT || '3000',
     JWT_SECRET: process.env.JWT_SECRET || 'local-krave-demo-secret-not-for-production',
     DATABASE_URL: databaseUrl,
@@ -60,7 +61,7 @@ try {
     UPLOADS_DIR: uploadsDir,
   };
   console.log(`[demo] PostgreSQL ready on 127.0.0.1:${port}`);
-  console.log('[demo] Sample login: demo@kraveapp.date / demo1234');
+  console.log('[demo] Use the development-only demo button to preview the app.');
   app = spawn(process.execPath, ['index.js'], { cwd: serverDir, env, stdio: 'inherit' });
   app.once('error', (error) => { console.error('[demo] Could not start API:', error); void shutdown(1); });
   app.once('exit', (code) => { void shutdown(code ?? 1); });
