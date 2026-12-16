@@ -1,6 +1,6 @@
 # KRAVE — Hookups • Party • Play
 
-Location-based social app — profiles, photo galleries, nearby discovery, matching, real-time chat, and safety tools. Built to replace Skout (shutting down 18 Dec 2026).
+Location-based social app — profiles, photo galleries, nearby discovery, matching, real-time chat, and safety tools.
 
 **Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL bundled in the production Docker image** (SQLite only for local dev) · JWT + bcrypt · Docker
 
@@ -62,6 +62,7 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `DATABASE_URL` | *(unset in bundled Docker mode)* | Optional external Postgres URL. The Docker entrypoint supplies an internal URL when using its bundled server. |
 | `DATABASE_SSL` | `true` | Set `false` for local/Docker Postgres. |
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
+| `GOOGLE_CLIENT_ID` | *(unset)* | Public Google OAuth Web Client ID. When set, shows "Continue with Google". Add your site URL as an authorized JavaScript origin in Google Cloud. |
 | `PORT` | `3000` | Internal app port, proxied by Caddy in the VPS Compose setup. |
 | `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
 | `UPLOADS_DIR` | `server/public/uploads` | Legacy/local upload directory. R2 is required in production. |
@@ -71,6 +72,15 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `R2_PUBLIC_URL` | *(unset)* | HTTPS custom domain for public images (e.g. `https://images.kraveapp.date`). |
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
+
+### Google sign-in (optional, disabled by default)
+
+Google sign-in is currently **off**. To enable it:
+
+1. Google Cloud Console → **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**.
+2. Add **Authorized JavaScript origins**: `https://kraveapp.date` (add `http://localhost:5173` for local dev). No redirect URI is needed for the ID-token button flow.
+3. Set `GOOGLE_CLIENT_ID=<your client id>` and `GOOGLE_AUTH_ENABLED=true` in `.env`, then run `docker compose up -d`.
+4. New Google users complete the 18+ age, gender, location and Terms step before their account is created.
 
 **Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
@@ -95,7 +105,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 - **Profiles** — name, age, gender, bio, interests, suburb, GPS; **"Show me"** preference (everyone / women / men / non-binary)
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels; production uploads go to Cloudflare R2 and are served from its custom CDN domain
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
-- **Search** — Skout-style browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
+- **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
 - **Likes you** — dedicated screen with one-tap like-back
 - **Chat** — real-time messaging, typing indicators, unread badges

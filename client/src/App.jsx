@@ -1,23 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
-import { api, getPreviewAuthFallback, getToken, setToken } from './api';
+import { api, getPreviewAuthFallback, getRuntimeConfig, getToken, setToken } from './api';
 
-const CITIES = [
-  { name: 'Melbourne CBD', lat: -37.8136, lng: 144.9631 },
-  { name: 'Fitzroy', lat: -37.7982, lng: 144.9784 },
-  { name: 'Brunswick', lat: -37.7651, lng: 144.9606 },
-  { name: 'Richmond', lat: -37.8246, lng: 144.9937 },
-  { name: 'South Yarra', lat: -37.8386, lng: 144.9923 },
-  { name: 'St Kilda', lat: -37.8678, lng: 144.9769 },
-  { name: 'Footscray', lat: -37.8014, lng: 144.9014 },
-  { name: 'Northcote', lat: -37.7667, lng: 144.9972 },
-  { name: 'Prahran', lat: -37.85, lng: 144.99 },
-  { name: 'Carlton', lat: -37.8067, lng: 144.968 },
-  { name: 'Sydney', lat: -33.8688, lng: 151.2093 },
-  { name: 'Brisbane', lat: -27.4698, lng: 153.0251 },
-  { name: 'Perth', lat: -31.9505, lng: 115.8605 },
-  { name: 'Adelaide', lat: -34.9285, lng: 138.6007 },
+const AU_SUBURBS = [
+  'Melbourne CBD', 'Fitzroy', 'St Kilda', 'Brunswick', 'Richmond', 'South Yarra',
+  'Sydney CBD', 'Surry Hills', 'Bondi', 'Newtown', 'Parramatta', 'Manly',
+  'Brisbane CBD', 'Fortitude Valley', 'South Bank', 'West End', 'Newstead',
+  'Perth CBD', 'Northbridge', 'Fremantle', 'Scarborough',
+  'Adelaide CBD', 'Glenelg', 'North Adelaide',
+  'Canberra CBD', 'Braddon', 'Hobart', 'Sandy Bay', 'Darwin', 'Nightcliff',
 ];
+
 
 function Avatar({ user, size = 48, className = '' }) {
   const initials = (user?.name || '?')
@@ -108,6 +101,17 @@ function fileToDataUrl(file) {
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that image')); };
     img.src = url;
   });
+}
+
+// Human-readable time until an ISO timestamp (for the daily swipe reset).
+function timeLeft(iso) {
+  if (!iso) return '';
+  const ms = new Date(iso).getTime() - Date.now();
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const mins = Math.ceil(ms / 60000);
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  return hours > 0 ? `${hours}h ${rest}m` : `${rest}m`;
 }
 
 // ---------------- Legal ----------------
@@ -266,6 +270,56 @@ function ResetPassword({ token, onDone, onShowLegal }) {
   );
 }
 
+// Google Identity Services button. Renders only when a client ID is configured.
+function GoogleButton({ clientId, onCredential }) {
+  const holder = useRef(null);
+  const callbackRef = useRef(onCredential);
+  callbackRef.current = onCredential;
+
+  useEffect(() => {
+    if (!clientId || !holder.current) return;
+    let cancelled = false;
+    let poll;
+    const render = () => {
+      if (cancelled || !holder.current || !window.google?.accounts?.id) return false;
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: (response) => { if (response?.credential) callbackRef.current(response.credential); },
+        auto_select: false,
+        cancel_on_tap_outside: true,
+      });
+      window.google.accounts.id.renderButton(holder.current, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'pill',
+        width: 320,
+      });
+      return true;
+    };
+    if (!render()) {
+      let script = document.getElementById('gsi-client');
+      if (!script) {
+        script = document.createElement('script');
+        script.id = 'gsi-client';
+        script.src = 'https://accounts.google.com/gsi/client';
+        script.async = true;
+        script.defer = true;
+        document.head.appendChild(script);
+      }
+      const onLoad = () => { if (render()) clearInterval(poll); };
+      script.addEventListener('load', onLoad);
+      poll = setInterval(() => { if (render()) clearInterval(poll); }, 300);
+      return () => { cancelled = true; clearInterval(poll); script.removeEventListener('load', onLoad); };
+    }
+    return () => { cancelled = true; };
+  }, [clientId]);
+
+  if (!clientId) return null;
+  return <div className="google-signin" ref={holder} />;
+}
+
 // ---------------- Auth ----------------
 function AuthScreen({ onAuth }) {
   const [mode, setMode] = useState('login');
@@ -274,11 +328,20 @@ function AuthScreen({ onAuth }) {
   const [resetToken] = useState(() => {
     try { return new URLSearchParams(window.location.hash.slice(1)).get('reset'); } catch { return null; }
   });
-  const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', show_me: 'everyone', city: CITIES[0].name, bio: '', interests: '' });
+  const [form, setForm] = useState({ email: '', password: '', name: '', age: '', gender: '', show_me: 'everyone', city: '', lat: '', lng: '', bio: '', interests: '' });
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [geoNote, setGeoNote] = useState('');
+  const [googleClientId, setGoogleClientId] = useState('');
+  const [googleCredential, setGoogleCredential] = useState('');
+  const [googleProfile, setGoogleProfile] = useState(null);
+  const autoLocated = useRef(false);
   const SHOW_DEMO = !import.meta.env.PROD;
+  useEffect(() => {
+    getRuntimeConfig().then((c) => setGoogleClientId(c.googleClientId || ''));
+  }, []);
   useEffect(() => {
     const syncSupportRoute = () => setView(window.location.pathname === '/support' ? 'support' : 'auth');
     window.addEventListener('popstate', syncSupportRoute);
@@ -287,17 +350,81 @@ function AuthScreen({ onAuth }) {
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
+  const detectLocation = useCallback(({ silent = false } = {}) => {
+    if (!navigator.geolocation) {
+      if (!silent) alert('Geolocation is not supported on this device — type your suburb instead.');
+      return;
+    }
+    setLocating(true);
+    setGeoNote('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = pos.coords.latitude.toFixed(5);
+        const lng = pos.coords.longitude.toFixed(5);
+        let label = '';
+        let geoError = '';
+        try {
+          const place = await api.reverseGeocode(lat, lng);
+          if (place && place.label) label = place.label;
+        } catch (err) {
+          geoError = err && err.message ? err.message : '';
+        }
+        setForm((f) => ({ ...f, lat, lng, city: label || f.city }));
+        setGeoNote(geoError || (label ? `Using ${label}.` : 'Location added — type your suburb if it looks wrong.'));
+        setLocating(false);
+      },
+      (err) => {
+        setLocating(false);
+        if (silent) {
+          setGeoNote('Allow location access for better matches, or type your suburb below.');
+          return;
+        }
+        alert(err && err.code === 1
+          ? 'Location permission was denied. Allow location access in your browser settings, or type your suburb.'
+          : 'Could not get your location — check location services, or type your suburb.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 300000 }
+    );
+  }, []);
+
+  useEffect(() => {
+    if ((mode === 'register' || mode === 'google') && !autoLocated.current) {
+      autoLocated.current = true;
+      detectLocation({ silent: true });
+    }
+  }, [mode, detectLocation]);
+
+  const locationPayload = () => {
+    const city = form.city.trim();
+    if (!city && !form.lat) throw new Error('Add your suburb so we can show you people nearby');
+    return { city, lat: form.lat || undefined, lng: form.lng || undefined };
+  };
+
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     try {
       let res;
-      if (mode === 'register') {
+      if (mode === 'google') {
         if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
         const ageNum = form.age ? Number(form.age) : NaN;
         if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
-        const city = CITIES.find((c) => c.name === form.city) || CITIES[0];
+        res = await api.googleAuth({
+          credential: googleCredential,
+          name: form.name,
+          age: ageNum,
+          gender: form.gender,
+          show_me: form.show_me,
+          termsAccepted: agreed,
+          bio: form.bio,
+          interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
+          ...locationPayload(),
+        });
+      } else if (mode === 'register') {
+        if (!agreed) throw new Error('Please confirm you are 18+ and agree to the Terms & Privacy Policy');
+        const ageNum = form.age ? Number(form.age) : NaN;
+        if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) throw new Error('You must be 18 or older to use KRAVE');
         res = await api.register({
           email: form.email,
           password: form.password,
@@ -308,9 +435,7 @@ function AuthScreen({ onAuth }) {
           termsAccepted: agreed,
           bio: form.bio,
           interests: form.interests.split(',').map((s) => s.trim()).filter(Boolean),
-          lat: city.lat,
-          lng: city.lng,
-          city: city.name,
+          ...locationPayload(),
         });
       } else {
         res = await api.login({ email: form.email, password: form.password });
@@ -334,6 +459,33 @@ function AuthScreen({ onAuth }) {
     setBusy(false);
   };
 
+  const googleSignIn = async (credential) => {
+    setBusy(true);
+    setError('');
+    try {
+      const res = await api.googleAuth({ credential });
+      if (res.token) {
+        await onAuth(res.token);
+      } else if (res.needsProfile) {
+        setGoogleCredential(credential);
+        setGoogleProfile(res.profile);
+        setForm((f) => ({ ...f, name: res.profile.name || f.name, email: res.profile.email || f.email }));
+        setMode('google');
+      }
+    } catch (err) {
+      setError(err.message);
+    }
+    setBusy(false);
+  };
+
+  const cancelGoogle = () => {
+    setMode('login');
+    setGoogleCredential('');
+    setGoogleProfile(null);
+    setAgreed(false);
+    setError('');
+  };
+
   if (view === 'support') return <SupportScreen onBack={() => { try { window.history.replaceState(null, '', '/'); } catch {} setView('auth'); }} />;
   if (resetToken) {
     if (view === 'legal') return <LegalScreen kind={legalKind} onBack={() => setView('auth')} />;
@@ -344,24 +496,43 @@ function AuthScreen({ onAuth }) {
 
   return (
     <div className="auth-screen">
+      <div className="auth-glow" aria-hidden="true" />
       <div className="auth-hero">
+        <div className="hero-badge">🔥 New matches every day</div>
         <img src="/banner.png" alt="KRAVE — Hookups, Party, Play" className="auth-banner" />
       </div>
       <div className="landing">
-        <h1 className="landing-title">Skout is shutting down.<br />Meet people nearby on KRAVE.</h1>
-        <p className="landing-sub">Swipe, match, and chat with people around you — same vibe, new home. Free, installable to your home screen, 18+ only.</p>
+        <h1 className="landing-title">Meet someone<br /><span className="text-gradient">worth staying in for.</span></h1>
+        <p className="landing-sub">Swipe through real people near you, match instantly, and turn a spark into plans tonight. Free, 18+, and built for real connections.</p>
         <div className="landing-points">
-          <span>🧭 Discover nearby</span><span>💬 Real-time chat</span><span>🔥 Likes & matches</span><span>🛡️ Block & report</span>
+          <div className="landing-point"><span className="lp-icon">🧭</span><strong>Nearby</strong><small>Real people in your suburb</small></div>
+          <div className="landing-point"><span className="lp-icon">💬</span><strong>Instant chat</strong><small>No waiting around</small></div>
+          <div className="landing-point"><span className="lp-icon">🔥</span><strong>Real matches</strong><small>Only when it&rsquo;s mutual</small></div>
+        </div>
+        <div className="landing-cta-row">
+          <span className="landing-pill">Free to join</span>
+          <span className="landing-pill">18+ only</span>
+          <span className="landing-pill">Swipe &amp; match</span>
         </div>
         <p className="landing-install">📱 <strong>Install:</strong> tap Share → “Add to Home Screen” (iPhone) or menu → “Install app” (Android).</p>
       </div>
       <div className="auth-card">
-        <div className="auth-tabs">
-          <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Log in</button>
-          <button className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Sign up</button>
-        </div>
+        {mode !== 'google' && (
+          <div className="auth-tabs">
+            <button className={mode === 'login' ? 'active' : ''} onClick={() => setMode('login')}>Log in</button>
+            <button className={mode === 'register' ? 'active' : ''} onClick={() => setMode('register')}>Sign up</button>
+          </div>
+        )}
+        {mode === 'google' ? (
+          <p className="auth-note google-complete-note">Signed in with Google as <strong>{googleProfile?.email}</strong>. Finish your profile to create your KRAVE account.</p>
+        ) : googleClientId ? (
+          <>
+            <GoogleButton clientId={googleClientId} onCredential={googleSignIn} />
+            <div className="auth-divider"><span>or</span></div>
+          </>
+        ) : null}
         <form onSubmit={submit} className="form">
-          {mode === 'register' && (
+          {(mode === 'register' || mode === 'google') && (
             <>
               <label>Name<input value={form.name} onChange={(e) => set('name', e.target.value)} required placeholder="Your first name" /></label>
               <div className="form-row">
@@ -383,25 +554,44 @@ function AuthScreen({ onAuth }) {
             <option value="nonbinary">Non-binary people</option>
           </select>
         </label>
-        <label>Suburb / city
-                <select value={form.city} onChange={(e) => set('city', e.target.value)}>
-                  {CITIES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-                </select>
+        <label>Your suburb
+                <input
+                  value={form.city}
+                  onChange={(e) => set('city', e.target.value)}
+                  placeholder="e.g. Suburb or city"
+                  maxLength={80}
+                  list="au-suburbs"
+                  autoComplete="address-level2"
+                />
+                <datalist id="au-suburbs">
+                  {AU_SUBURBS.map((name) => <option key={name} value={name} />)}
+                </datalist>
               </label>
+              <button type="button" className="btn-ghost btn-small" onClick={() => detectLocation()} disabled={locating}>
+                {locating ? '📍 Finding your location…' : '📍 Use my current location'}
+              </button>
+              {geoNote && <div className="geo-status">{geoNote}</div>}
               <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="3" placeholder="Tell people a bit about yourself…" /></label>
               <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
             </>
           )}
-          <label>Email<input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required placeholder="you@example.com" /></label>
-          <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required minLength={mode === 'register' ? 8 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} placeholder={mode === 'register' ? 'At least 8 characters' : '••••••••'} /></label>
-          {mode === 'register' && (
+          {mode !== 'google' && (
+            <>
+              <label>Email<input type="email" value={form.email} onChange={(e) => set('email', e.target.value)} required placeholder="you@example.com" /></label>
+              <label>Password<input type="password" value={form.password} onChange={(e) => set('password', e.target.value)} required minLength={mode === 'register' ? 8 : undefined} autoComplete={mode === 'register' ? 'new-password' : 'current-password'} placeholder={mode === 'register' ? 'At least 8 characters' : '••••••••'} /></label>
+            </>
+          )}
+          {(mode === 'register' || mode === 'google') && (
             <label className="check-row">
               <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} required />
               <span>I confirm I am 18+ and agree to the <button type="button" className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> & <button type="button" className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy Policy</button></span>
             </label>
           )}
           {error && <div className="error">{error}</div>}
-          <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'register' ? 'Create account' : 'Log in'}</button>
+          <button className="btn-primary btn-block" disabled={busy}>{busy ? 'Please wait…' : mode === 'login' ? 'Log in' : 'Create account'}</button>
+          {mode === 'google' && (
+            <button type="button" className="btn-ghost btn-block" onClick={cancelGoogle}>Cancel</button>
+          )}
         </form>
         {mode === 'login' && (
           <button className="btn-ghost btn-block" onClick={() => setView('forgot')}>Forgot password?</button>
@@ -429,6 +619,26 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
   const [leaving, setLeaving] = useState(null);
   const [error, setError] = useState('');
   const [safetyFor, setSafetyFor] = useState(null);
+  const [quota, setQuota] = useState(() => ({
+    limit: me?.swipe_limit || 25,
+    remaining: Number.isInteger(me?.swipes_remaining) ? me.swipes_remaining : null,
+    resetAt: me?.swipes_reset_at || null,
+  }));
+
+  useEffect(() => {
+    let cancelled = false;
+    api.me()
+      .then((m) => {
+        if (cancelled) return;
+        setQuota({
+          limit: m.swipe_limit || 25,
+          remaining: Number.isInteger(m.swipes_remaining) ? m.swipes_remaining : null,
+          resetAt: m.swipes_reset_at || null,
+        });
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -447,6 +657,10 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
 
   const swipe = (type) => {
     if (!top || leaving) return;
+    if (quota.remaining === 0) {
+      setError(`You've used all ${quota.limit} swipes for today${quota.resetAt ? ` — resets in ${timeLeft(quota.resetAt)}` : ''}.`);
+      return;
+    }
     const user = top;
     setLeaving(type === 'like' ? 'right' : 'left');
     setTimeout(async () => {
@@ -455,8 +669,16 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
       setDrag({ x: 0, active: false, startX: 0 });
       try {
         const res = await api.swipe(user.id, type);
+        if (res.swipes) {
+          setQuota({ limit: res.swipes.limit, remaining: res.swipes.remaining, resetAt: res.swipes.resetAt });
+        }
         if (res.matched && res.match) onMatch(res.match);
-      } catch { /* ignore */ }
+      } catch (e) {
+        if (e.code === 'SWIPE_LIMIT') {
+          setQuota((q) => ({ ...q, limit: e.data?.limit ?? q.limit, remaining: 0, resetAt: e.data?.resetAt ?? q.resetAt }));
+          setError(e.message);
+        }
+      }
     }, 260);
   };
 
@@ -485,7 +707,14 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
     <div className="discover">
       <div className="discover-head">
         <h2>Discover</h2>
-        <button className="btn-ghost btn-small" onClick={() => setShowFilters((s) => !s)}>⚙ Filters</button>
+        <div className="discover-tools">
+          {quota.remaining != null && (
+            <span className={`swipe-quota ${quota.remaining === 0 ? 'out' : quota.remaining <= 5 ? 'low' : ''}`}>
+              ⚡ {quota.remaining} left
+            </span>
+          )}
+          <button className="btn-ghost btn-small" onClick={() => setShowFilters((s) => !s)}>⚙ Filters</button>
+        </div>
       </div>
 
       {showFilters && (
@@ -501,6 +730,13 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
       )}
 
       {error && <div className="error">{error}</div>}
+
+      {quota.remaining === 0 && (
+        <div className="swipe-limit">
+          <strong>You&rsquo;re out of swipes for today</strong>
+          <span>{quota.limit} swipes every 24 hours{quota.resetAt ? ` — resets in ${timeLeft(quota.resetAt)}` : ''}. Come back tomorrow to keep matching.</span>
+        </div>
+      )}
 
       {loading ? (
         <div className="empty">Finding people near you…</div>
@@ -565,10 +801,10 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
             </div>
           </div>
           <div className="actions">
-            <button className="btn-pass" onClick={() => swipe('pass')} aria-label="Pass">✕</button>
-            <button className="btn-like" onClick={() => swipe('like')} aria-label="Like">♥</button>
+            <button className="btn-pass" onClick={() => swipe('pass')} disabled={quota.remaining === 0} aria-label="Pass">✕</button>
+            <button className="btn-like" onClick={() => swipe('like')} disabled={quota.remaining === 0} aria-label="Like">♥</button>
           </div>
-          <p className="hint">Drag the card or tap ♥ / ✕</p>
+          <p className="hint">{quota.remaining === 0 ? 'Swipe limit reached — resets in a few hours' : 'Drag the card or tap ♥ / ✕'}</p>
           {safetyFor && (
             <SafetySheet
               user={safetyFor}
@@ -616,7 +852,7 @@ function MatchCelebration({ me, user, onClose, onMessage, onViewProfile }) {
   );
 }
 
-// ---------------- Search (Skout-style browse) ----------------
+// ---------------- Search (browse) ----------------
 function SearchScreen({ me, onOpenProfile }) {
   const [q, setQ] = useState('');
   const [debouncedQ, setDebouncedQ] = useState('');
@@ -646,6 +882,13 @@ function SearchScreen({ me, onOpenProfile }) {
   }, []);
 
   const load = useCallback(async () => {
+    const term = debouncedQ.trim();
+    if (term.length < 2) {
+      setResults([]);
+      setError('');
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -654,8 +897,8 @@ function SearchScreen({ me, onOpenProfile }) {
         maxAge: filters.maxAge,
         distance: filters.distance,
         sort: filters.sort,
+        q: term,
       };
-      if (debouncedQ) params.q = debouncedQ;
       if (filters.interests.length) params.interests = filters.interests.join(',');
       if (filters.online) params.online = '1';
       setResults(await api.search(params));
@@ -758,7 +1001,13 @@ function SearchScreen({ me, onOpenProfile }) {
 
       {error && <div className="error">{error}</div>}
 
-      {loading ? (
+      {debouncedQ.trim().length < 2 ? (
+        <div className="empty">
+          <div className="empty-emoji">🔍</div>
+          <h3>Find someone</h3>
+          <p>Type at least 2 characters — a name, suburb or interest.</p>
+        </div>
+      ) : loading ? (
         <div className="empty">Searching…</div>
       ) : !results.length ? (
         <div className="empty">
@@ -1087,7 +1336,12 @@ function ChatScreen({ userId, socket, onBack }) {
     const t = text.trim();
     if (!t) return;
     setText('');
-    socket?.emit('message:send', { toUserId: userId, text: t });
+    socket?.emit('message:send', { toUserId: userId, text: t }, (res) => {
+      if (res && res.error) {
+        setText(t);
+        alert(res.error);
+      }
+    });
     socket?.emit('typing', { toUserId: userId, isTyping: false });
   };
 
@@ -1151,6 +1405,7 @@ function ChatScreen({ userId, socket, onBack }) {
 // ---------------- Profile ----------------
 function ProfileScreen({ me, onUpdate, onLogout }) {
   const [legal, setLegal] = useState(null);
+  const [maxPhotos, setMaxPhotos] = useState(6);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminReports, setAdminReports] = useState([]);
   const [adminError, setAdminError] = useState('');
@@ -1159,6 +1414,9 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
   const [adminPhotosLoading, setAdminPhotosLoading] = useState(false);
   const [adminSupportRequests, setAdminSupportRequests] = useState([]);
   const [supportOpen, setSupportOpen] = useState(false);
+  useEffect(() => {
+    getRuntimeConfig().then((c) => { if (Number(c.maxPhotos) > 0) setMaxPhotos(Number(c.maxPhotos)); });
+  }, []);
   useEffect(() => {
     Promise.all([api.adminReports(), api.adminSupportRequests()])
       .then(([reports, requests]) => { setIsAdmin(true); setAdminReports(reports); setAdminSupportRequests(requests); })
@@ -1219,6 +1477,8 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState('');
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [locating, setLocating] = useState(false);
+  const [geoStatus, setGeoStatus] = useState('');
   const fileRef = useRef(null);
 
   const pickPhoto = async (e) => {
@@ -1263,16 +1523,30 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
 
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
-  const onCity = (name) => {
-    const c = CITIES.find((x) => x.name === name);
-    setForm((f) => ({ ...f, city: name, lat: c ? c.lat : f.lat, lng: c ? c.lng : f.lng }));
-  };
-
   const useMyLocation = () => {
     if (!navigator.geolocation) return alert('Geolocation is not supported on this device');
+    setLocating(true);
+    setGeoStatus('');
     navigator.geolocation.getCurrentPosition(
-      (pos) => setForm((f) => ({ ...f, lat: pos.coords.latitude.toFixed(5), lng: pos.coords.longitude.toFixed(5), city: f.city || 'Current location' })),
-      () => alert('Could not get your location')
+      async (pos) => {
+        const lat = pos.coords.latitude.toFixed(5);
+        const lng = pos.coords.longitude.toFixed(5);
+        let city = 'Current location';
+        try {
+          const place = await api.reverseGeocode(lat, lng);
+          if (place && place.label) city = place.label;
+        } catch { /* coordinates are still usable */ }
+        setForm((f) => ({ ...f, lat, lng, city }));
+        setGeoStatus(`Location set to ${city}. Save your profile to keep it.`);
+        setLocating(false);
+      },
+      (err) => {
+        setLocating(false);
+        alert(err && err.code === 1
+          ? 'Location permission was denied. Allow location access in your browser settings and try again.'
+          : 'Could not get your location. Check that location services are on and try again.');
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 }
     );
   };
 
@@ -1314,7 +1588,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
       <div className="gallery-section">
         <div className="gallery-head">
           <span>Photos</span>
-          <span className="gallery-count">{(me.photos || []).length}/6</span>
+          <span className="gallery-count">{(me.photos || []).length}/{maxPhotos}</span>
         </div>
         {!(me.photos || []).length && (
           <div className="photo-nudge">Add a photo — profiles with photos get far more matches 💘</div>
@@ -1330,7 +1604,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
               )}
             </div>
           ))}
-          {(me.photos || []).length < 6 && (
+          {(me.photos || []).length < maxPhotos && (
             <button className="gallery-add" onClick={() => fileRef.current?.click()} disabled={photoBusy}>
               {photoBusy ? '…' : '+'}
               <span>{photoBusy ? 'Uploading' : 'Add photo'}</span>
@@ -1361,13 +1635,17 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
           </select>
         </label>
         <label>Suburb / city
-          <select value={form.city} onChange={(e) => onCity(e.target.value)}>
-            <option value="">Select…</option>
-            {CITIES.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
-            {form.city && !CITIES.some((c) => c.name === form.city) && <option value={form.city}>{form.city}</option>}
-          </select>
+          <input
+            value={form.city}
+            onChange={(e) => set('city', e.target.value)}
+            placeholder="e.g. Suburb or city"
+            maxLength={80}
+          />
         </label>
-        <button type="button" className="btn-ghost btn-small" onClick={useMyLocation}>📍 Use my current location</button>
+        <button type="button" className="btn-ghost btn-small" onClick={useMyLocation} disabled={locating}>
+          {locating ? '📍 Finding your location…' : '📍 Use my current location'}
+        </button>
+        {geoStatus && <div className="geo-status">{geoStatus}</div>}
         <label>Bio<textarea value={form.bio} onChange={(e) => set('bio', e.target.value)} rows="4" placeholder="Tell people a bit about yourself…" /></label>
         <label>Interests (comma separated)<input value={form.interests} onChange={(e) => set('interests', e.target.value)} placeholder="Coffee, live music, hiking" /></label>
         {error && <div className="error">{error}</div>}
@@ -1450,8 +1728,8 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) { setBooting(false); return; }
+    // The session cookie may still be valid after a reload even though the
+    // in-memory token is gone, so always ask the server who we are.
     api.me()
       .then((m) => { setMe(m); loadMatches(); })
       .catch(() => setToken(null))
@@ -1488,6 +1766,7 @@ export default function App() {
   };
 
   const logout = () => {
+    api.logout().catch(() => {});
     setToken(null);
     setMe(null);
     setChatWith(null);

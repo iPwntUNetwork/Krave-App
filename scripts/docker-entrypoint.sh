@@ -26,9 +26,9 @@ chown -R postgres:postgres "$PGDATA"
 
 if [[ ! -s "$PGDATA/PG_VERSION" ]]; then
   password_file="$(mktemp)"
+  printf '%s\n' "$POSTGRES_PASSWORD" > "$password_file"
   chmod 600 "$password_file"
   chown postgres:postgres "$password_file"
-  printf '%s\n' "$POSTGRES_PASSWORD" > "$password_file"
   echo "[krave] Initializing bundled PostgreSQL cluster at $PGDATA"
   runuser -u postgres -- "$PG_BIN/initdb" \
     --pgdata="$PGDATA" \
@@ -46,6 +46,13 @@ runuser -u postgres -- "$PG_BIN/pg_ctl" \
   --log="$PGDATA/server.log" \
   --options="-h 127.0.0.1 -p $PGPORT" \
   --wait start
+
+# initdb only creates the template databases; create the app database.
+if ! runuser -u postgres -- "$PG_BIN/psql" -p "$PGPORT" -U krave -d postgres -tAc \
+      "SELECT 1 FROM pg_database WHERE datname = 'krave'" | grep -q 1; then
+  echo "[krave] Creating database 'krave'"
+  runuser -u postgres -- "$PG_BIN/createdb" -p "$PGPORT" -U krave -O krave krave
+fi
 
 encoded_password="$(node -e 'process.stdout.write(encodeURIComponent(process.argv[1]))' "$POSTGRES_PASSWORD")"
 export DATABASE_URL="postgresql://krave:${encoded_password}@127.0.0.1:${PGPORT}/krave"

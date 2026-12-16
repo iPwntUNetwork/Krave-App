@@ -23,7 +23,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 
 ## P1 — Required before advertising
 
-- [x] **Public landing page:** Logged-out visitors see the KRAVE/Skout transition message, app overview and install guidance; share metadata is present.
+- [x] **Public landing page:** Logged-out visitors see the KRAVE pitch, app overview and install guidance; share metadata is present.
 - [~] **Domain and sharing:** Caddy and `APP_URL` are configured for `kraveapp.date`. **Operator check:** point Cloudflare DNS to the VPS and verify HTTPS/Full (strict); configure `images.kraveapp.date` as the R2 bucket custom domain.
 - [~] **R2 storage/CDN:** Code uploads/deletes photos in R2 and returns public custom-domain URLs; static hashed assets have long-lived cache headers. **Operator check:** create the bucket/token/custom domain, set R2 variables, and test live upload, CDN delivery, deletion/cache expiry, and content/cache headers.
 - [~] **PWA:** 192/512 icons, Apple touch icon, manifest, service worker and iOS metadata are present. **Operator check:** install and exercise it on real iOS and Android devices.

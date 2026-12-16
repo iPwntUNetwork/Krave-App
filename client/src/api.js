@@ -2,44 +2,34 @@ const API = '/api';
 // Arena's embedded preview proxy can strip Authorization/cookies. Ask the
 // server whether its dev-only query-token fallback is enabled so tokens are
 // never put in URLs in production, regardless of the public hostname.
-let previewAuthFallbackPromise;
-export function getPreviewAuthFallback() {
-  if (!previewAuthFallbackPromise) {
-    previewAuthFallbackPromise = fetch(`${API}/runtime-config`, { cache: 'no-store' })
+let runtimeConfigPromise;
+export function getRuntimeConfig() {
+  if (!runtimeConfigPromise) {
+    runtimeConfigPromise = fetch(`${API}/runtime-config`, { cache: 'no-store' })
       .then((res) => res.ok ? res.json() : {})
-      .then((config) => config.previewAuthFallback === true)
-      .catch(() => false);
+      .catch(() => ({}));
   }
-  return previewAuthFallbackPromise;
+  return runtimeConfigPromise;
+}
+export function getPreviewAuthFallback() {
+  return getRuntimeConfig().then((config) => config.previewAuthFallback === true);
 }
 
-// localStorage can be unavailable (sandboxed iframe preview, private mode).
-// Fall back to an in-memory store so login still works.
+// The session lives in an HttpOnly cookie set by the server. Keep a copy in
+// memory only for the current tab; never persist the token in JS-readable
+// storage where an XSS or extension could exfiltrate it.
 let memToken = null;
 
 export function getToken() {
-  try {
-    return localStorage.getItem('krave_token') || memToken;
-  } catch {
-    return memToken;
-  }
+  return memToken;
 }
 export function setToken(t) {
   memToken = t || null;
+  // Clear tokens written by older versions of the app.
   try {
-    if (t) localStorage.setItem('krave_token', t);
-    else localStorage.removeItem('krave_token');
+    localStorage.removeItem('krave_token');
   } catch {
-    /* storage blocked — in-memory fallback is in use */
-  }
-  // Also mirror the token into a cookie. Some preview proxies strip the
-  // Authorization header, but cookies pass through untouched.
-  try {
-    document.cookie = t
-      ? `krave_token=${encodeURIComponent(t)}; path=/; max-age=2592000; SameSite=Lax`
-      : 'krave_token=; path=/; max-age=0';
-  } catch {
-    /* cookies blocked too — in-memory fallback covers the session */
+    /* storage blocked */
   }
 }
 
@@ -65,7 +55,13 @@ async function req(path, options = {}) {
     throw new Error("Can't reach the KRAVE server. Check your connection and try again.");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Server error (${res.status})`);
+  if (!res.ok) {
+    const err = new Error(data.error || `Server error (${res.status})`);
+    err.status = res.status;
+    err.code = data.code;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -80,7 +76,9 @@ export async function health() {
 
 export const api = {
   register: (body) => req('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  googleAuth: (body) => req('/auth/google', { method: 'POST', body: JSON.stringify(body) }),
   login: (body) => req('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  logout: () => req('/logout', { method: 'POST' }),
   forgotPassword: (email) => req('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
   resetPassword: (token, password) => req('/auth/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
   me: () => req('/me'),
@@ -91,6 +89,8 @@ export const api = {
   matches: () => req('/matches'),
   conversation: (userId) => req(`/messages/${userId}`),
   user: (id) => req(`/users/${id}`),
+  geocode: (q) => req('/geocode?q=' + encodeURIComponent(q)),
+  reverseGeocode: (lat, lng) => req(`/geocode/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`),
   uploadPhoto: (dataUrl) => req('/me/photos', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
   deletePhoto: (url) => req('/me/photos', { method: 'DELETE', body: JSON.stringify({ url }) }),
   reorderPhotos: (order) => req('/me/photos', { method: 'PUT', body: JSON.stringify({ order }) }),
