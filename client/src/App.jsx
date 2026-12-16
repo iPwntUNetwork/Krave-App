@@ -165,7 +165,6 @@ function LegalScreen({ kind, onBack }) {
             <p>{section.text}</p>
           </section>
         ))}
-        <p className="legal-note">Version {LEGAL_VERSION} · Last updated 13 December 2026. These starter documents should be reviewed by an Australian privacy/legal professional before public launch.</p>
       </div>
     </div>
   );
