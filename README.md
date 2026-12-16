@@ -63,14 +63,14 @@ Passwords are checked in memory and stored only as salted bcrypt hashes (cost 12
 
 ## 💻 Run locally
 
-To get a realistic seeded demo backed by PostgreSQL, use the development-only **Try the demo account** button after it starts:
+Run a clean local demo backed by PostgreSQL:
 
 ```bash
 cd server && npm install && npm run demo
-# open http://localhost:3000
+# open http://localhost:3000 and create an account
 ```
 
-The demo script starts a local PostgreSQL cluster, creates the schema and sample profiles on an empty database, and runs the app. It stores local demo state in ignored `server/.demo-postgres/` and `server/.demo-uploads/` folders. This demo runner uses the development-only `embedded-postgres` package; the production Docker image bundles PostgreSQL from the OS packages.
+The demo script starts a local PostgreSQL cluster with no placeholder accounts by default. To opt into throwaway sample profiles and the development-only **Try the demo account** button, run `SEED_ON_EMPTY=true npm run demo`. Local database and uploads are stored in ignored `server/.demo-postgres/` and `server/.demo-uploads/` folders. This runner uses the development-only `embedded-postgres` package; the production Docker image bundles PostgreSQL from the OS packages.
 
 For lightweight backend development without PostgreSQL, run `npm start` with `NODE_ENV=development` and no `DATABASE_URL` (uses SQLite). To run against external Postgres, set `DATABASE_URL` and `DATABASE_SSL=false`.
 

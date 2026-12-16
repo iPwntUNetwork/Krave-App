@@ -57,11 +57,13 @@ try {
     JWT_SECRET: process.env.JWT_SECRET || 'local-krave-demo-secret-not-for-production',
     DATABASE_URL: databaseUrl,
     DATABASE_SSL: 'false',
-    SEED_ON_EMPTY: 'true',
+    SEED_ON_EMPTY: process.env.SEED_ON_EMPTY === 'true' ? 'true' : 'false',
     UPLOADS_DIR: uploadsDir,
   };
   console.log(`[demo] PostgreSQL ready on 127.0.0.1:${port}`);
-  console.log('[demo] Use the development-only demo button to preview the app.');
+  console.log(env.SEED_ON_EMPTY === 'true'
+    ? '[demo] Sample profiles seeded; use the development-only demo button to preview the app.'
+    : '[demo] Clean database mode; create an account to start. Set SEED_ON_EMPTY=true to add throwaway sample profiles.');
   app = spawn(process.execPath, ['index.js'], { cwd: serverDir, env, stdio: 'inherit' });
   app.once('error', (error) => { console.error('[demo] Could not start API:', error); void shutdown(1); });
   app.once('exit', (code) => { void shutdown(code ?? 1); });
