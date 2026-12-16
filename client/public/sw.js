@@ -1,6 +1,6 @@
 // KRAVE service worker — cache app shell for installability + offline fallback
-const CACHE = 'krave-v1';
-const SHELL = ['/', '/index.html', '/manifest.json', '/icon.png', '/icon-192.png', '/icon-512.png', '/banner.png'];
+const CACHE = 'krave-v2';
+const SHELL = ['/', '/index.html', '/manifest.json', '/icon.png', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png', '/krave-editorial.jpg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });

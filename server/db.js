@@ -46,8 +46,17 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
   legal_accepted_at TEXT,
+  email_verified_at TEXT,
+  age_confirmed_at TEXT,
+  terms_accepted_at TEXT,
+  privacy_accepted_at TEXT,
+  terms_version TEXT DEFAULT '',
+  privacy_version TEXT DEFAULT '',
   last_active TEXT,
   session_version INTEGER DEFAULT 1,
+  ban_until TEXT,
+  ban_reason TEXT,
+  ban_set_by INTEGER,
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -99,6 +108,15 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
+CREATE TABLE IF NOT EXISTS email_verification_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  used INTEGER DEFAULT 0,
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_email_verification_user ON email_verification_tokens(user_id);
 CREATE TABLE IF NOT EXISTS support_requests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT DEFAULT '',
@@ -112,6 +130,7 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
 `);
 
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
+  if (!cols.includes('email_verified_at')) db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
   if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
   if (!cols.includes('legal_accepted_at')) db.exec('ALTER TABLE users ADD COLUMN legal_accepted_at TEXT');
   if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
@@ -119,6 +138,14 @@ CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, create
   if (!cols.includes('is_banned')) db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0');
   if (!cols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
   if (!cols.includes('session_version')) db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 1');
+  if (!cols.includes('age_confirmed_at')) db.exec('ALTER TABLE users ADD COLUMN age_confirmed_at TEXT');
+  if (!cols.includes('terms_accepted_at')) db.exec('ALTER TABLE users ADD COLUMN terms_accepted_at TEXT');
+  if (!cols.includes('privacy_accepted_at')) db.exec('ALTER TABLE users ADD COLUMN privacy_accepted_at TEXT');
+  if (!cols.includes('terms_version')) db.exec("ALTER TABLE users ADD COLUMN terms_version TEXT DEFAULT ''");
+  if (!cols.includes('privacy_version')) db.exec("ALTER TABLE users ADD COLUMN privacy_version TEXT DEFAULT ''");
+  if (!cols.includes('ban_until')) db.exec('ALTER TABLE users ADD COLUMN ban_until TEXT');
+  if (!cols.includes('ban_reason')) db.exec('ALTER TABLE users ADD COLUMN ban_reason TEXT');
+  if (!cols.includes('ban_set_by')) db.exec('ALTER TABLE users ADD COLUMN ban_set_by INTEGER');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
   const rcols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
   if (!rcols.includes('resolved')) db.exec('ALTER TABLE reports ADD COLUMN resolved INTEGER DEFAULT 0');
@@ -207,8 +234,17 @@ CREATE TABLE IF NOT EXISTS users (
   avatar_url TEXT DEFAULT '',
   show_me TEXT DEFAULT 'everyone',
   legal_accepted_at TIMESTAMPTZ,
+  email_verified_at TIMESTAMPTZ,
+  age_confirmed_at TIMESTAMPTZ,
+  terms_accepted_at TIMESTAMPTZ,
+  privacy_accepted_at TIMESTAMPTZ,
+  terms_version TEXT DEFAULT '',
+  privacy_version TEXT DEFAULT '',
   last_active TIMESTAMPTZ,
   session_version INTEGER DEFAULT 1,
+  ban_until TIMESTAMPTZ,
+  ban_reason TEXT,
+  ban_set_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -260,6 +296,15 @@ CREATE TABLE IF NOT EXISTS password_resets (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id);
+CREATE TABLE IF NOT EXISTS email_verification_tokens (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_email_verification_user ON email_verification_tokens(user_id);
 CREATE TABLE IF NOT EXISTS support_requests (
   id SERIAL PRIMARY KEY,
   name TEXT DEFAULT '',
@@ -270,11 +315,20 @@ CREATE TABLE IF NOT EXISTS support_requests (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_support_status ON support_requests(status, created_at);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS legal_accepted_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned INTEGER DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS google_sub TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version INTEGER DEFAULT 1;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS age_confirmed_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_accepted_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_version TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_until TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_set_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;
 `);

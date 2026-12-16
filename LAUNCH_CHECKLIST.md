@@ -10,12 +10,13 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 
 ## P0 — Required before public signups
 
-- [x] **18+ enforcement:** Registration requires an integer age of 18–99; invalid/underage accounts are rejected at login and authenticated HTTP/socket access. Profile age edits are validated too. This is a self-declared age gate, not DOB or identity verification.
-- [~] **Terms, Privacy and affirmative age/legal consent:** Signup requires the checkbox in the UI and `termsAccepted: true` at the API; acceptance time is stored. Starter Terms/Privacy/Safety copy identifies KRAVE App as service operator, and a same-origin `/support` request page/inbox is present. **Before launch:** obtain appropriate Australian legal/privacy review and confirm whether any formal entity/address disclosures are required; starter text is not legal advice.
+- [x] **18+ enforcement:** Registration requires an integer age of 18–99, a separate mandatory “I am 18+” checkbox, and affirmative Terms/Privacy consent. The API rejects missing consent and invalid/underage values; age and legal acceptance timestamps plus document versions are recorded. Login and authenticated HTTP/socket access also reject underage accounts. This is self-declared, not DOB or identity verification.
+- [~] **Terms, Privacy and consent:** In-app Terms of Service and Privacy Policy explain eligibility, conduct, moderation, data uses, public image delivery, providers, retention and request paths. Acceptance is enforced server-side and timestamped. These are starter documents, not legal advice; obtain Australian legal/privacy review and confirm required operator/entity disclosures before launch.
 - [x] **Match-required messaging:** REST history/send and Socket.IO message/typing handlers require a mutual match and respect blocks. Smoke-tested unmatched rejection and matched send.
-- [x] **Report moderation:** Admin report list, resolve, ban/unban, and reported-user photo review/removal are available in the Profile moderation view. The admin photo-removal flow is API-smoke-tested. No automated NSFW screening is included; use manual review for reports.
+- [x] **Report moderation:** A dedicated moderation console includes report filters, member search, photo review/removal, support inbox and temporary/permanent account suspension with reason, expiry, session revocation and lift controls. No automated NSFW screening is included; use manual review for reports.
+- [x] **Abuse protection:** Signup/login/Google/password-reset share a 30-attempt per-IP/15-minute limiter; report/support routes have separate throttles; new swipes default to 25 per rolling 24 hours via `SWIPE_LIMIT`. Limits are in-memory and single-instance.
 - [~] **Password reset:** Hashed, one-hour, single-use reset tokens and Resend delivery are implemented. Production startup fails unless `RESEND_API_KEY` and a non-placeholder `EMAIL_FROM` are supplied. **Before launch:** configure a real Resend key and verified sender, then verify actual delivery and the reset flow. Email verification is not implemented.
-- [x] **Demo isolation:** Demo UI is hidden in production; demo seeding is guarded against production and the Compose default is seed-off. Keep production `SEED_ON_EMPTY=false` and use a clean production database. Demo credentials are for the development preview only: `demo@kraveapp.date / demo1234`.
+- [x] **Demo isolation:** Demo UI is hidden in production; demo seeding is guarded against production and the Compose default is seed-off. Keep production `SEED_ON_EMPTY=false` and use a clean production database. Use the development-only **Try the demo account** button; seed passwords are random and never printed.
 - [x] **Show Me preference:** Signup stores the selected preference; profile updates persist it as well.
 - [x] **Account deletion:** Profile has a confirmation flow and `DELETE /api/me` removes the account and associated database records/photo files. API smoke-tested.
 - [x] **Support/privacy request path:** Public `/support` form submits validated, rate-limited requests to a persistent database inbox visible only to admins; admins can mark requests reviewed or delete them. End-to-end API smoke-tested. There are no email notifications, so an operator must monitor the inbox and reply manually. Once deployed, the intended URL is `https://kraveapp.date/support`.
@@ -28,6 +29,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 - [~] **R2 storage/CDN:** Code uploads/deletes photos in R2 and returns public custom-domain URLs; static hashed assets have long-lived cache headers. **Operator check:** create the bucket/token/custom domain, set R2 variables, and test live upload, CDN delivery, deletion/cache expiry, and content/cache headers.
 - [~] **PWA:** 192/512 icons, Apple touch icon, manifest, service worker and iOS metadata are present. **Operator check:** install and exercise it on real iOS and Android devices.
 - [~] **Self-hosted deployment:** Docker image bundles PostgreSQL; Compose runs the app with persistent `/data` and Caddy; the app port is not publicly exposed. **Operator action:** provision and deploy to a Linux VPS, then run production smoke checks. No VPS/DNS/live deployment has been completed here.
+- [~] **Monitoring:** Compose health-checks the app and `/api/health` reports database/storage; Caddy access logs and app warnings/errors go to container logs. **Operator action:** set up an external uptime alert for `https://kraveapp.date/api/health` after DNS/TLS deployment.
 - [x] **Security headers and CORS:** Helmet/CSP and security headers are configured; cross-origin access is disabled unless explicitly allowlisted. Production auth does not use URL-token fallback. **Operator check:** verify headers and same-origin app/socket behavior on the deployed domain.
 - [~] **Backups:** PostgreSQL backup script is present. **Operator action:** schedule off-server backups and test a restore before launch; a persistent Docker volume alone is not a backup.
 
@@ -50,6 +52,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 - [ ] Copy `.env.example` to `.env`; set unique strong `JWT_SECRET` and `POSTGRES_PASSWORD`, `SEED_ON_EMPTY=false`, `APP_URL=https://kraveapp.date`, `ADMIN_EMAILS`, `RESEND_API_KEY`, verified `EMAIL_FROM`, `STORAGE_DRIVER=r2`, and all R2 variables.
 - [ ] Assign an operator to monitor the admin support inbox and manually respond to privacy/support requests.
 - [ ] Deploy with `docker compose up -d --build`; confirm app, bundled PostgreSQL and Caddy are healthy and `/api/health` reports PostgreSQL.
+- [ ] Configure an external uptime monitor for `https://kraveapp.date/api/health`; verify alerts and VPS log retention/rotation.
 - [ ] Verify signup/age/legal gates, reset email, report moderation, match/chat, account deletion, and PWA install on real devices.
 - [ ] Schedule off-server backups and perform a restore test.
 
@@ -58,6 +61,8 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 - [x] Client production build (`npm run build`).
 - [x] Server syntax checks and PostgreSQL database smoke check.
 - [x] API smoke checks for underage/legal signup rejection, `show_me` on signup/edit, match-only messaging, invalid reset-token rejection, account deletion, admin report/photo moderation, public support submission/admin inbox/resolve/delete, and health.
+- [x] Consent/mobility moderation smoke checks: missing age checkbox and under-18 signup rejected; consent timestamps and policy versions persisted; report review/resolve, photo removal, timed suspension/login lockout/unban, and admin account search passed.
+- [x] Auth rate-limit smoke check returned HTTP 429 after the configured per-IP threshold.
 - [x] Confirmed production startup rejects missing Resend/sender configuration and checked security response headers.
 - [ ] R2 credentials/custom domain were not available here, so live object upload, CDN caching and deletion could not be exercised.
 - [ ] Docker image build: not run; Docker is unavailable in the workspace.

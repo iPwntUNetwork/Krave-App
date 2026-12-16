@@ -1,7 +1,7 @@
 {
   "name": "krave-server",
   "version": "1.0.0",
-  "description": "KRAVE — Hookups, Party, Play. Location-based social app backend for Melbourne",
+  "description": "KRAVE — Hookup, Party, Play! A social discovery app.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

@@ -76,8 +76,11 @@ export async function health() {
 
 export const api = {
   register: (body) => req('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  demoLogin: () => req('/auth/demo', { method: 'POST' }),
   googleAuth: (body) => req('/auth/google', { method: 'POST', body: JSON.stringify(body) }),
   login: (body) => req('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  verifyEmail: (token) => req('/auth/verify', { method: 'POST', body: JSON.stringify({ token }) }),
+  resendVerification: (email) => req('/auth/verify/resend', { method: 'POST', body: JSON.stringify({ email }) }),
   logout: () => req('/logout', { method: 'POST' }),
   forgotPassword: (email) => req('/auth/forgot', { method: 'POST', body: JSON.stringify({ email }) }),
   resetPassword: (token, password) => req('/auth/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
@@ -107,8 +110,9 @@ export const api = {
   adminDeleteSupportRequest: (id) => req(`/admin/support-requests/${id}`, { method: 'DELETE' }),
   adminReports: () => req('/admin/reports'),
   adminResolveReport: (id) => req(`/admin/reports/${id}/resolve`, { method: 'POST' }),
+  adminUsers: (query) => req(`/admin/users?q=${encodeURIComponent(query)}`),
   adminUserPhotos: (id) => req(`/admin/users/${id}/photos`),
   adminDeleteUserPhoto: (userId, photoId) => req(`/admin/users/${userId}/photos/${photoId}`, { method: 'DELETE' }),
-  adminBan: (id) => req(`/admin/users/${id}/ban`, { method: 'POST' }),
+  adminBan: (id, durationHours, reason) => req(`/admin/users/${id}/ban`, { method: 'POST', body: JSON.stringify({ durationHours, reason }) }),
   adminUnban: (id) => req(`/admin/users/${id}/unban`, { method: 'POST' }),
 };

@@ -8,6 +8,7 @@ const jwt = require('jsonwebtoken');
 const { OAuth2Client } = require('google-auth-library');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 const db = require('./db');
 const storage = require('./storage');
 
@@ -17,13 +18,18 @@ const corsOrigins = (process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim
 const io = new Server(server, { cors: { origin: corsOrigins.length ? corsOrigins : false } });
 
 const IS_PROD = process.env.NODE_ENV === 'production';
+const DEMO_AUTH_ENABLED = !IS_PROD && process.env.DEMO_AUTH_ENABLED === 'true';
 const PORT = process.env.PORT || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
+const extraImageOrigins = [];
+try { if (process.env.R2_PUBLIC_URL) extraImageOrigins.push(new URL(process.env.R2_PUBLIC_URL).origin); } catch { /* storage validates configuration at startup */ }
 // Off by default; set GOOGLE_AUTH_ENABLED=true to bring back the Google button.
 const GOOGLE_AUTH_ENABLED = process.env.GOOGLE_AUTH_ENABLED === 'true';
 const googleClient = GOOGLE_AUTH_ENABLED && GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 // Rolling 24-hour swipe allowance.
 const SWIPE_LIMIT = Math.max(1, parseInt(process.env.SWIPE_LIMIT || '25', 10) || 25);
+const LEGAL_VERSION = '2026-12-13';
+const BCRYPT_ROUNDS = 12;
 
 // Password recovery is a launch-critical production feature. Fail fast rather
 // than silently accepting requests when no delivery provider/sender is set.
@@ -69,7 +75,7 @@ app.use(helmet({
       fontSrc: ["'self'", 'https:', 'data:'],
       formAction: ["'self'"],
       frameAncestors: ["'self'"],
-      imgSrc: ["'self'", 'data:', 'blob:'],
+      imgSrc: ["'self'", 'data:', 'blob:', ...extraImageOrigins],
       objectSrc: ["'none'"],
       scriptSrc: ["'self'", 'https://accounts.google.com'],
       scriptSrcAttr: ["'none'"],
@@ -132,7 +138,14 @@ function rateLimit({ windowMs = 60_000, max = 60, key = (req) => req.ip, message
   };
 }
 
-const authLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30, message: 'Too many attempts — try again in a few minutes.' });
+const authLimiter = rateLimit({ windowMs: 15 * 60_000, max: 30, message: 'Too many sign-in attempts. Please wait up to 15 minutes before trying again.' });
+const verificationLimiter = rateLimit({ windowMs: 60 * 60_000, max: 3, message: 'Too many verification requests. Please wait an hour before trying again.' });
+const verificationEmailLimiter = rateLimit({
+  windowMs: 60 * 60_000,
+  max: 3,
+  key: (req) => String((req.body && req.body.email) || '').trim().toLowerCase() || req.ip,
+  message: 'Too many verification requests for this address. Please wait an hour before trying again.',
+});
 const supportLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, message: 'Too many support requests. Please try again later.' });
 const writeLimiter = rateLimit({ windowMs: 60_000, max: 120 });
 const messageLimiter = rateLimit({ windowMs: 60_000, max: 60, key: (req) => String((req.user && req.user.id) || req.ip), message: 'Too many messages — slow down.' });
@@ -177,8 +190,19 @@ function clearAuthCookie(res) {
 const MEDIA_URL_RE = /^\/(?:uploads|avatars)\/[A-Za-z0-9._-]+$/;
 
 function safeMediaUrl(value) {
-  const url = String(value || '').trim();
-  return MEDIA_URL_RE.test(url) ? url : '';
+  const raw = String(value || '').trim();
+  if (MEDIA_URL_RE.test(raw)) return raw;
+  if (storage.driver !== 'r2' || !process.env.R2_PUBLIC_URL) return '';
+  try {
+    const candidate = new URL(raw);
+    const publicBase = new URL(process.env.R2_PUBLIC_URL);
+    const basePath = publicBase.pathname.replace(/\/+$/, '');
+    const expectedPath = `${basePath}/uploads/`;
+    if (candidate.origin !== publicBase.origin || candidate.search || candidate.hash || !candidate.pathname.startsWith(expectedPath)) return '';
+    const objectPath = candidate.pathname.slice(expectedPath.length);
+    if (!/^[A-Za-z0-9._-]+$/.test(objectPath)) return '';
+    return candidate.toString();
+  } catch { return ''; }
 }
 
 function tokenFromCookie(cookieHeader) {
@@ -197,18 +221,34 @@ function extractToken(req) {
   return null;
 }
 
+function accountIsSuspended(account) {
+  if (!account || !Number(account.is_banned)) return false;
+  if (!account.ban_until) return true; // legacy and permanent suspensions
+  const expiry = new Date(account.ban_until).getTime();
+  if (!Number.isFinite(expiry) || expiry > Date.now()) return true;
+  db.run('UPDATE users SET is_banned = 0, ban_until = NULL, ban_reason = NULL, ban_set_by = NULL WHERE id = ? AND is_banned = 1 AND ban_until = ?', [account.id, account.ban_until]).catch(() => {});
+  return false;
+}
+
+function suspensionMessage(account) {
+  if (!account?.ban_until) return 'This account has been suspended. Contact support if you think this is a mistake.';
+  const until = new Date(account.ban_until).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Australia/Melbourne' });
+  return `This account is temporarily suspended until ${until} Melbourne time. Contact support if you think this is a mistake.`;
+}
+
 async function auth(req, res, next) {
   const token = extractToken(req);
   if (!token) return res.status(401).json({ error: 'Not logged in' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
-    const me = await db.get('SELECT id, age, is_banned, session_version FROM users WHERE id = ?', [req.user.id]).catch(() => null);
+    const me = await db.get('SELECT id, age, email_verified_at, is_banned, ban_until, session_version FROM users WHERE id = ?', [req.user.id]).catch(() => null);
     if (!me) return res.status(401).json({ error: 'Account not found' });
+    if (!me.email_verified_at) return res.status(403).json({ error: 'Please verify your email address before using KRAVE', code: 'EMAIL_NOT_VERIFIED' });
+    if (!Number.isInteger(Number(me.age)) || Number(me.age) < 18) return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
+    if (accountIsSuspended(me)) return res.status(403).json({ error: suspensionMessage(me) });
     if ((Number(me.session_version) || 0) !== (Number(req.user.sv) || 0)) {
       return res.status(401).json({ error: 'Invalid session' });
     }
-    if (!Number.isInteger(Number(me.age)) || Number(me.age) < 18) return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
-    if (me.is_banned) return res.status(403).json({ error: 'This account has been suspended. Contact support if you think this is a mistake.' });
     db.run("UPDATE users SET last_active = datetime('now') WHERE id = ?", [req.user.id]).catch(() => {});
     next();
   } catch {
@@ -328,6 +368,46 @@ function showMeAllows(showMe, gender) {
   if (pref === 'men') return g === 'male';
   if (pref === 'nonbinary') return g === 'non-binary' || g === 'nonbinary';
   return true;
+}
+
+async function sendVerificationEmail(toEmail, verifyUrl) {
+  const key = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM || 'KRAVE <noreply@localhost>';
+  if (!key) {
+    if (IS_PROD) console.error('[email-verification] RESEND_API_KEY is missing; verification email was not sent');
+    else console.log(`[email-verification] dev-only verification link to=${toEmail}: ${verifyUrl}`);
+    return false;
+  }
+  try {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from,
+        to: [toEmail],
+        subject: 'Verify your KRAVE email',
+        html: `<p>Welcome to KRAVE!</p><p>Verify your email address to finish creating your account:</p><p><a href="${verifyUrl}">Verify my email</a></p><p>This link expires in 24 hours. If you did not create a KRAVE account, you can ignore this email.</p>`,
+      }),
+    });
+    if (!res.ok) {
+      console.error('[email-verification] Resend failed:', res.status, await res.text().catch(() => ''));
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('[email-verification] email error:', err.message);
+    return false;
+  }
+}
+
+async function issueEmailVerification(user) {
+  const raw = crypto.randomBytes(32).toString('hex');
+  const tokenHash = crypto.createHash('sha256').update(raw).digest('hex');
+  const expires = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  await db.run('UPDATE email_verification_tokens SET used = 1 WHERE user_id = ? AND used = 0', [user.id]);
+  await db.run('INSERT INTO email_verification_tokens (user_id, token_hash, expires_at) VALUES (?, ?, ?)', [user.id, tokenHash, expires]);
+  const base = (process.env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
+  return sendVerificationEmail(user.email, `${base}/#verify=${raw}`);
 }
 
 async function sendResetEmail(toEmail, resetUrl) {
@@ -468,11 +548,22 @@ async function resolveLocation({ lat, lng, city }) {
   return { lat: la, lng: ln, city: label || '' };
 }
 
+// Passwordless demo access is intentionally development-only. Production cannot reach it.
+app.post('/api/auth/demo', ah(async (req, res) => {
+  if (!DEMO_AUTH_ENABLED) return res.sendStatus(404);
+  const user = await db.get('SELECT * FROM users WHERE email = ?', ['demo@kraveapp.date']);
+  if (!user || !user.email_verified_at) return res.status(404).json({ error: 'The demo profile is not available' });
+  const token = signToken(user);
+  setAuthCookie(res, token);
+  res.json({ token, user: await publicUser(user, { self: true }) });
+}));
+
 // ---------- auth routes ----------
 app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
-  const { email, password, name, age, gender, bio, interests, lat, lng, city, show_me, termsAccepted } = req.body || {};
+  const { email, password, name, age, gender, bio, interests, lat, lng, city, show_me, ageConfirmed, termsAccepted } = req.body || {};
   if (!email || !password || !name) return res.status(400).json({ error: 'Email, password and name are required' });
-  if (termsAccepted !== true) return res.status(400).json({ error: 'You must confirm you are 18+ and accept the Terms and Privacy Policy' });
+  if (ageConfirmed !== true) return res.status(400).json({ error: 'You must confirm that you are 18 or older' });
+  if (termsAccepted !== true) return res.status(400).json({ error: 'You must accept the Terms of Service and Privacy Policy' });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'That email address looks invalid' });
   const ageNum = age != null && age !== '' ? Number(age) : NaN;
@@ -485,11 +576,12 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
   if (loc.error) return res.status(400).json({ error: loc.error });
 
   const info = await db.run(
-    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, legal_accepted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, legal_accepted_at,
+      age_confirmed_at, terms_accepted_at, privacy_accepted_at, terms_version, privacy_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), datetime('now'), datetime('now'), ?, ?)`,
     [
       email.toLowerCase(),
-      bcrypt.hashSync(password, 10),
+      bcrypt.hashSync(password, BCRYPT_ROUNDS),
       String(name).slice(0, 60),
       ageNum,
       gender || '',
@@ -499,12 +591,13 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
       loc.lng,
       loc.city,
       ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
+      LEGAL_VERSION,
+      LEGAL_VERSION,
     ]
   );
   const user = await db.get('SELECT * FROM users WHERE id = ?', [info.lastInsertRowid]);
-  const token = signToken(user);
-  setAuthCookie(res, token);
-  res.json({ token, user: await publicUser(user, { self: true }) });
+  const emailSent = await issueEmailVerification(user);
+  res.status(201).json({ verificationRequired: true, email: user.email, emailSent });
 }));
 
 app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
@@ -514,9 +607,13 @@ app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
+  if (!user.email_verified_at) {
+    return res.status(403).json({ error: 'Please verify your email address before logging in. Check your inbox for the verification link.', code: 'EMAIL_NOT_VERIFIED' });
+  }
   if (!Number.isInteger(Number(user.age)) || Number(user.age) < 18) {
     return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
   }
+  if (accountIsSuspended(user)) return res.status(403).json({ error: suspensionMessage(user) });
   const token = signToken(user);
   setAuthCookie(res, token);
   res.json({ token, user: await publicUser(user, { self: true }) });
@@ -539,7 +636,7 @@ async function verifyGoogleCredential(credential) {
 app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
   if (!GOOGLE_AUTH_ENABLED) return res.status(503).json({ error: 'Google sign-in is currently disabled' });
   if (!googleClient) return res.status(503).json({ error: 'Google sign-in is not configured' });
-  const { credential, name, age, gender, bio, interests, lat, lng, city, show_me, termsAccepted } = req.body || {};
+  const { credential, name, age, gender, bio, interests, lat, lng, city, show_me, ageConfirmed, termsAccepted } = req.body || {};
   if (!credential) return res.status(400).json({ error: 'Missing Google credential' });
 
   let payload;
@@ -554,9 +651,13 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
   if (!user) user = await db.get('SELECT * FROM users WHERE email = ?', [email]);
 
   if (user) {
-    // Link the Google account to an existing email/password account on first use.
-    if (!user.google_sub) await db.run('UPDATE users SET google_sub = ? WHERE id = ?', [payload.sub, user.id]);
-    if (user.is_banned) return res.status(403).json({ error: 'This account has been suspended. Contact support if you think this is a mistake.' });
+    // Google's verified claim proves control of this address and may link/verify an existing account.
+    if (!user.google_sub || !user.email_verified_at) {
+      await db.run('UPDATE users SET google_sub = COALESCE(google_sub, ?), email_verified_at = COALESCE(email_verified_at, datetime(\'now\')) WHERE id = ?', [payload.sub, user.id]);
+      if (!user.google_sub) user.google_sub = payload.sub;
+      user.email_verified_at = new Date().toISOString();
+    }
+    if (accountIsSuspended(user)) return res.status(403).json({ error: suspensionMessage(user) });
     if (!Number.isInteger(Number(user.age)) || Number(user.age) < 18) {
       return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
     }
@@ -571,9 +672,9 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
     name: String(payload.name || '').slice(0, 60),
     picture: payload.picture || '',
   };
-  if (termsAccepted !== true || age == null || age === '') {
-    return res.json({ needsProfile: true, profile });
-  }
+  if (age == null || age === '') return res.json({ needsProfile: true, profile });
+  if (ageConfirmed !== true) return res.status(400).json({ error: 'You must confirm that you are 18 or older' });
+  if (termsAccepted !== true) return res.status(400).json({ error: 'You must accept the Terms of Service and Privacy Policy' });
 
   const ageNum = Number(age);
   if (!Number.isInteger(ageNum) || ageNum < 18 || ageNum > 99) {
@@ -584,11 +685,12 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
   if (loc.error) return res.status(400).json({ error: loc.error });
 
   const info = await db.run(
-    `INSERT INTO users (email, password_hash, google_sub, name, age, gender, bio, interests, lat, lng, city, show_me, legal_accepted_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    `INSERT INTO users (email, password_hash, google_sub, name, age, gender, bio, interests, lat, lng, city, show_me, legal_accepted_at,
+      email_verified_at, age_confirmed_at, terms_accepted_at, privacy_accepted_at, terms_version, privacy_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'), datetime('now'), datetime('now'), datetime('now'), ?, ?)`,
     [
       email,
-      bcrypt.hashSync(require('crypto').randomBytes(32).toString('hex'), 10),
+      bcrypt.hashSync(require('crypto').randomBytes(32).toString('hex'), BCRYPT_ROUNDS),
       payload.sub,
       String(name || profile.name || 'KRAVE user').slice(0, 60),
       ageNum,
@@ -599,12 +701,42 @@ app.post('/api/auth/google', authLimiter, ah(async (req, res) => {
       loc.lng,
       loc.city,
       ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : 'everyone',
+      LEGAL_VERSION,
+      LEGAL_VERSION,
     ]
   );
   const created = await db.get('SELECT * FROM users WHERE id = ?', [info.lastInsertRowid]);
   const token = signToken(created);
   setAuthCookie(res, token);
   res.json({ token, user: await publicUser(created, { self: true }) });
+}));
+
+// ---------- email verification ----------
+app.post('/api/auth/verify', ah(async (req, res) => {
+  const rawToken = String((req.body || {}).token || '');
+  if (!/^[a-f0-9]{64}$/i.test(rawToken)) return res.status(400).json({ error: 'This verification link is invalid or expired. Request a new one.' });
+  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const row = await db.get('SELECT * FROM email_verification_tokens WHERE token_hash = ? AND used = 0', [tokenHash]);
+  if (!row) return res.status(400).json({ error: 'This verification link is invalid or has already been used. Request a new one.' });
+  const expiresAt = new Date(row.expires_at).getTime();
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    await db.run('UPDATE email_verification_tokens SET used = 1 WHERE id = ?', [row.id]);
+    return res.status(400).json({ error: 'This verification link has expired. Request a new one.' });
+  }
+  const consumed = await db.run('UPDATE email_verification_tokens SET used = 1 WHERE id = ? AND used = 0', [row.id]);
+  if (!consumed.changes) return res.status(400).json({ error: 'This verification link has already been used. Request a new one.' });
+  await db.run('UPDATE users SET email_verified_at = COALESCE(email_verified_at, datetime(\'now\')) WHERE id = ?', [row.user_id]);
+  await db.run('UPDATE email_verification_tokens SET used = 1 WHERE user_id = ? AND used = 0', [row.user_id]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/auth/verify/resend', verificationLimiter, verificationEmailLimiter, ah(async (req, res) => {
+  const email = typeof (req.body || {}).email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    const user = await db.get('SELECT id, email, email_verified_at FROM users WHERE email = ?', [email]);
+    if (user && !user.email_verified_at) await issueEmailVerification(user);
+  }
+  res.json({ ok: true, message: 'If that account needs verification, a new email will be sent.' });
 }));
 
 // ---------- password reset ----------
@@ -638,7 +770,7 @@ app.post('/api/auth/reset', authLimiter, ah(async (req, res) => {
   if (!row) return res.status(400).json({ error: 'This reset link is invalid or has been used' });
   const exp = new Date(row.expires_at).getTime();
   if (Number.isFinite(exp) && exp < Date.now()) return res.status(400).json({ error: 'This reset link has expired — request a new one' });
-  await db.run('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?', [bcrypt.hashSync(password, 10), row.user_id]);
+  await db.run('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?', [bcrypt.hashSync(password, BCRYPT_ROUNDS), row.user_id]);
   await db.run('UPDATE password_resets SET used = 1 WHERE id = ?', [row.id]);
   res.json({ ok: true });
 }));
@@ -663,13 +795,22 @@ app.delete('/api/me', auth, ah(async (req, res) => {
 // ---------- admin (reports moderation) ----------
 app.get('/api/admin/reports', adminAuth, ah(async (req, res) => {
   const rows = await db.all(
-    `SELECT r.*, ru.name AS reporter_name, tu.name AS reported_name, tu.email AS reported_email
+    `SELECT r.*, ru.name AS reporter_name, ru.email AS reporter_email,
+            tu.name AS reported_name, tu.email AS reported_email, tu.age AS reported_age,
+            tu.city AS reported_city, tu.avatar_url AS reported_avatar_url,
+            tu.is_banned AS reported_is_banned, tu.ban_until AS reported_ban_until,
+            tu.ban_reason AS reported_ban_reason
      FROM reports r
      JOIN users ru ON ru.id = r.reporter_id
      JOIN users tu ON tu.id = r.reported_id
      ORDER BY r.resolved ASC, r.created_at DESC LIMIT 200`
   );
-  res.json(rows.map((r) => ({ ...r, created_at: isoTime(r.created_at) })));
+  res.json(rows.map((r) => ({
+    ...r,
+    created_at: isoTime(r.created_at),
+    reported_ban_until: isoTime(r.reported_ban_until),
+    reported_is_banned: accountIsSuspended({ id: r.reported_id, is_banned: r.reported_is_banned, ban_until: r.reported_ban_until }),
+  })));
 }));
 
 app.get('/api/admin/support-requests', adminAuth, ah(async (req, res) => {
@@ -701,6 +842,25 @@ app.post('/api/admin/reports/:id/resolve', adminAuth, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
+  const query = String(req.query.q || '').trim().slice(0, 100);
+  if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters or a user ID to search' });
+  const pattern = `%${query.toLowerCase()}%`;
+  const rows = await db.all(
+    `SELECT id, email, name, age, city, avatar_url, is_banned, ban_until, ban_reason, created_at
+     FROM users
+     WHERE LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?
+     ORDER BY created_at DESC LIMIT 50`,
+    [pattern, pattern, query]
+  );
+  res.json(rows.map((user) => ({
+    ...user,
+    created_at: isoTime(user.created_at),
+    ban_until: isoTime(user.ban_until),
+    is_banned: accountIsSuspended(user),
+  })));
+}));
+
 app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
   const userId = Number(req.params.id);
   if (!Number.isInteger(userId) || userId < 1) return res.status(400).json({ error: 'Invalid user id' });
@@ -730,14 +890,37 @@ app.delete('/api/admin/users/:id/photos/:photoId', adminAuth, ah(async (req, res
 }));
 
 app.post('/api/admin/users/:id/ban', adminAuth, ah(async (req, res) => {
-  const id = parseInt(req.params.id);
-  if (!id || id === req.adminUser.id) return res.status(400).json({ error: 'Invalid user' });
-  await db.run('UPDATE users SET is_banned = 1 WHERE id = ?', [id]);
-  res.json({ ok: true });
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1 || id === req.adminUser.id) return res.status(400).json({ error: 'Choose a valid non-admin user to suspend' });
+  const target = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [id]);
+  if (!target) return res.status(404).json({ error: 'User not found' });
+  if (isAdminUser(target)) return res.status(403).json({ error: 'Admin accounts cannot be suspended from this panel' });
+
+  const { durationHours, reason } = req.body || {};
+  const permanent = durationHours === 'permanent';
+  const hours = Number(durationHours);
+  if (!permanent && (!Number.isInteger(hours) || hours < 1 || hours > 24 * 365)) {
+    return res.status(400).json({ error: 'Choose a suspension duration from 1 hour to 1 year, or permanent' });
+  }
+  const banUntil = permanent ? null : new Date(Date.now() + hours * 60 * 60 * 1000).toISOString();
+  const banReason = String(reason || '').trim().slice(0, 500) || 'Admin moderation action';
+  await db.run(
+    'UPDATE users SET is_banned = 1, ban_until = ?, ban_reason = ?, ban_set_by = ?, session_version = session_version + 1 WHERE id = ?',
+    [banUntil, banReason, req.adminUser.id, id]
+  );
+  io.in(`user:${id}`).disconnectSockets(true);
+  res.json({ ok: true, is_banned: true, ban_until: banUntil, ban_reason: banReason });
 }));
 
 app.post('/api/admin/users/:id/unban', adminAuth, ah(async (req, res) => {
-  await db.run('UPDATE users SET is_banned = 0 WHERE id = ?', [parseInt(req.params.id)]);
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid user id' });
+  const result = await db.run(
+    'UPDATE users SET is_banned = 0, ban_until = NULL, ban_reason = NULL, ban_set_by = NULL, session_version = session_version + 1 WHERE id = ?',
+    [id]
+  );
+  if (!result.changes) return res.status(404).json({ error: 'User not found' });
+  io.in(`user:${id}`).disconnectSockets(true);
   res.json({ ok: true });
 }));
 
@@ -745,7 +928,7 @@ app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
   // only outside production and is enabled in the frontend from this flag.
-  res.json({ previewAuthFallback: !IS_PROD, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '' });
+  res.json({ previewAuthFallback: !IS_PROD, demoEnabled: DEMO_AUTH_ENABLED, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '' });
 });
 
 app.get('/api/health', ah(async (req, res) => {
@@ -1295,8 +1478,8 @@ io.use(async (socket, next) => {
   if (!token) return next(new Error('No token'));
   try {
     socket.user = jwt.verify(token, JWT_SECRET);
-    const account = await db.get('SELECT id, age, is_banned, session_version FROM users WHERE id = ?', [socket.user.id]);
-    if (!account || account.is_banned || !Number.isInteger(Number(account.age)) || Number(account.age) < 18) {
+    const account = await db.get('SELECT id, age, email_verified_at, is_banned, ban_until, session_version FROM users WHERE id = ?', [socket.user.id]);
+    if (!account || !account.email_verified_at || accountIsSuspended(account) || !Number.isInteger(Number(account.age)) || Number(account.age) < 18) {
       return next(new Error('Account unavailable'));
     }
     if ((Number(account.session_version) || 0) !== (Number(socket.user.sv) || 0)) {
