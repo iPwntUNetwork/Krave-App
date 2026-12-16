@@ -8,45 +8,41 @@ Location-based social app — profiles, photo galleries, nearby discovery, match
 
 ## 🚀 Public deployment — self-hosted VPS + your domain
 
-KRAVE is configured for a Linux VPS. The production image contains the app and its PostgreSQL server; **Caddy** runs as a small companion container to issue and renew HTTPS certificates.
+KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R2 image storage; the Worker quick-deploy wizard is not compatible with this Express/Socket.IO + bundled PostgreSQL Docker image. The production image contains the app and its PostgreSQL server; **Caddy** runs as a small companion container to issue and renew HTTPS certificates.
 
-### Current temporary domain: `krave.aetherkey.pro`
+### Primary domain: `kraveapp.date`
 
 1. Use a Linux VPS with a public IPv4 address (2 GB RAM recommended). Install Docker Engine and the Docker Compose plugin.
-2. In your DNS control panel, point an **A record** for `krave.aetherkey.pro` to the VPS IPv4. Add an AAAA record only if the VPS has working public IPv6.
-3. Allow inbound TCP ports **80 and 443** in the VPS firewall/security group.
+2. In Cloudflare DNS, point the apex `@` **A record** for `kraveapp.date` to the VPS IPv4. Add `www` only if you want that hostname too. Start with DNS-only while Caddy obtains its certificate; allow inbound TCP ports **80 and 443** on the VPS firewall.
+3. Create a Cloudflare R2 bucket (for example `krave-profile-images`), create a bucket-scoped R2 API token with object read/write, and attach the custom domain `images.kraveapp.date` to the bucket in R2 settings. Do not expose the R2 secret in frontend code.
 4. Clone the repository/production branch on the VPS, then configure and start the stack:
 
    ```bash
    git clone https://github.com/iPwntUNetwork/Krave-App.git krave
    cd krave
    cp .env.example .env
-   nano .env  # set separate strong JWT_SECRET/POSTGRES_PASSWORD values, Resend key + verified sender, and ADMIN_EMAILS
+   nano .env  # set strong secrets, Resend, ADMIN_EMAILS, and R2 credentials/config
    docker compose up -d --build
    docker compose logs -f app caddy
    ```
 
-   Keep `DATABASE_URL` blank to use the PostgreSQL server bundled in the app image; leave `SEED_ON_EMPTY=false` for production. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network.
-5. Confirm `APP_URL=https://krave.aetherkey.pro` in `.env`, then verify `https://krave.aetherkey.pro/api/health` returns `"engine":"postgres"`.
+   Keep `DATABASE_URL` blank to use PostgreSQL bundled in the app image; keep `SEED_ON_EMPTY=false`. Set `STORAGE_DRIVER=r2`, `R2_BUCKET`, and `R2_PUBLIC_URL=https://images.kraveapp.date`. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network. Production startup refuses to use local disk for profile images.
+5. Set Cloudflare SSL/TLS mode to **Full (strict)** after Caddy has a valid origin certificate. Verify `https://kraveapp.date/api/health` reports PostgreSQL and `storage: "r2"`; verify a test image loads from `https://images.kraveapp.date`.
 
-The Compose named volume `krave_data` holds both the database cluster and uploaded photos. Back it up separately and keep an off-server SQL dump; a Docker volume alone is not a backup.
-
-### Domain change on the 16th
-
-After purchasing `krave.app`, point its DNS A (and valid AAAA, if available) record to the same VPS. Update `Caddyfile` to serve `krave.app` (or list both domains to keep the temporary address working), set `APP_URL=https://krave.app` in `.env`, and apply with `docker compose up -d`. Caddy will request HTTPS automatically after DNS has propagated and ports 80/443 are reachable.
+The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. R2 stores new profile photos. Back up PostgreSQL and R2 data appropriately; a Docker volume alone is not a backup.
 
 ### Operations
 
 ```bash
 docker compose ps
 docker compose logs --tail=100 app caddy
-curl -fsS https://krave.aetherkey.pro/api/health
+curl -fsS https://kraveapp.date/api/health
 BACKUP_DIR=/backups ./scripts/backup.sh
 ```
 
 ## 💻 Run locally
 
-To get a realistic seeded demo backed by PostgreSQL (sample account: `demo@krave.app` / `demo1234`):
+To get a realistic seeded demo backed by PostgreSQL (sample account: `demo@kraveapp.date` / `demo1234`):
 
 ```bash
 cd server && npm install && npm run demo
@@ -69,7 +65,11 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `GOOGLE_CLIENT_ID` | *(unset)* | Public Google OAuth Web Client ID. When set, shows "Continue with Google". Add your site URL as an authorized JavaScript origin in Google Cloud. |
 | `PORT` | `3000` | Internal app port, proxied by Caddy in the VPS Compose setup. |
 | `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
-| `UPLOADS_DIR` | `server/public/uploads` | Where profile photos are written. Use a volume path in production. |
+| `UPLOADS_DIR` | `server/public/uploads` | Legacy/local upload directory. R2 is required in production. |
+| `STORAGE_DRIVER` | local in dev, R2 in production | `r2` stores profile images in Cloudflare R2. |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | *(unset)* | Server-only R2 credentials; scope the token to the image bucket. |
+| `R2_BUCKET` | *(unset)* | R2 bucket name (e.g. `krave-profile-images`). |
+| `R2_PUBLIC_URL` | *(unset)* | HTTPS custom domain for public images (e.g. `https://images.kraveapp.date`). |
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
 
@@ -78,7 +78,7 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 Google sign-in is currently **off**. To enable it:
 
 1. Google Cloud Console → **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**.
-2. Add **Authorized JavaScript origins**: `https://krave.aetherkey.pro` (add `http://localhost:5173` for local dev). No redirect URI is needed for the ID-token button flow.
+2. Add **Authorized JavaScript origins**: `https://kraveapp.date` (add `http://localhost:5173` for local dev). No redirect URI is needed for the ID-token button flow.
 3. Set `GOOGLE_CLIENT_ID=<your client id>` and `GOOGLE_AUTH_ENABLED=true` in `.env`, then run `docker compose up -d`.
 4. New Google users complete the 18+ age, gender, location and Terms step before their account is created.
 
@@ -103,7 +103,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 
 - **Auth** — email/password with bcrypt, JWT sessions (30 days), bearer token passed in the Authorization header
 - **Profiles** — name, age, gender, bio, interests, suburb, GPS; **"Show me"** preference (everyone / women / men / non-binary)
-- **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels with progress dots
+- **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels; production uploads go to Cloudflare R2 and are served from its custom CDN domain
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
 - **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
@@ -153,24 +153,22 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
 - ✅ Request logging (quiet in prod, errors always logged)
 - ✅ `SEED_ON_EMPTY` opt-in test seeding (disabled for public launches)
 - ✅ Multi-stage Dockerfile (~slim final image)
-- ✅ Health endpoint with DB check
-- ✅ Static assets with long cache, HTML no-cache (instant deploys)
+- ✅ Health endpoint reports PostgreSQL and selected image-storage driver
+- ✅ Production photo uploads use Cloudflare R2; custom domain serves cached public images
+- ✅ Hashed static assets use immutable cache headers; HTML remains no-cache
 - ✅ Bind `0.0.0.0` + `trust proxy` for reverse proxies
 
 ## Before you scale
 
-1. **Photo moderation & verification** — NSFW scanning, selfie verification
-2. **Object storage** — S3/Cloudinary instead of local disk
-3. **Redis adapter** for Socket.io when running multiple app instances
-4. **Email** — password reset, verification
-5. **Legal** — 18+ gate, terms, privacy policy (required for app stores)
+1. **Photo moderation & verification** — automated NSFW scanning and selfie verification
+2. **Redis adapter** for Socket.io when running multiple app instances
+3. **Email verification** — password reset is implemented; account verification is not
+4. **Legal review** — 18+ terms and privacy policy should be reviewed for launch
 
 ---
 
 ## 🚨 Public launch runbook
 
-For the current temporary domain, use `https://krave.aetherkey.pro`. Set `JWT_SECRET` and `POSTGRES_PASSWORD` to separate `openssl rand -hex 32` values, keep `SEED_ON_EMPTY=false`, set `APP_URL=https://krave.aetherkey.pro`, and mount persistent `/data` on the VPS. Caddy obtains HTTPS automatically once DNS points to the server and ports 80/443 are reachable.
+Use `https://kraveapp.date` as the app domain and `https://images.kraveapp.date` as the R2 public image domain. Set separate strong `JWT_SECRET` and `POSTGRES_PASSWORD` values, `APP_URL=https://kraveapp.date`, `STORAGE_DRIVER=r2`, R2 credentials/bucket/custom domain, Resend credentials and `ADMIN_EMAILS`. Keep `SEED_ON_EMPTY=false` and mount persistent `/data` for PostgreSQL. Caddy obtains the app's HTTPS certificate after DNS points to the VPS and ports 80/443 are reachable.
 
-After buying `krave.app` on the 16th, update DNS, Caddyfile, and `APP_URL` to the new domain; retain the temporary domain as a Caddy alias if desired.
-
-Before advertising: test signup (18+), profile viewing, matching/celebration, chat, password reset email, account deletion, report moderation, and install on a real phone. Configure Resend (`RESEND_API_KEY` and verified `EMAIL_FROM`) for email delivery. Keep nightly SQL backups off the VPS; `/data` volume persistence is not a backup.
+Before advertising: test age/legal signup gates, profile images uploading to and loading from R2, matching/chat, password reset email, report/photo moderation, support inbox monitoring, account deletion, backups/restores, and PWA install on real phones. R2 photo objects are public through the custom domain; do not upload private material. Keep nightly PostgreSQL backups off the VPS; `/data` volume persistence is not a backup.

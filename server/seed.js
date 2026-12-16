@@ -8,8 +8,8 @@ function hoursAgo(h) {
 }
 
 const users = [
-  // Demo account — email: demo@krave.app / password: demo1234
-  { email: 'demo@krave.app', password: 'demo1234', name: 'Alex', age: 29, gender: 'Male',
+  // Demo account — email: demo@kraveapp.date / password: demo1234
+  { email: 'demo@kraveapp.date', password: 'demo1234', name: 'Alex', age: 29, gender: 'Male',
     bio: 'Just moved to Melbourne and loving it so far. Always up for a coffee, a gallery wander, or a weekend hike.',
     interests: ['Coffee', 'Live music', 'Hiking', 'Photography'], lat: -37.8136, lng: 144.9631, city: 'Melbourne CBD', avatar_url: '' },
   { email: 'maya@example.com', password: 'password123', name: 'Maya', age: 27, gender: 'Female',
@@ -114,7 +114,7 @@ if (require.main === module) {
   (async () => {
     if (db.engine === 'postgres') await db.migrate();
     await seed();
-    console.log(`Seed complete (${db.engine}). Demo login: demo@krave.app / demo1234`);
+    console.log(`Seed complete (${db.engine}). Demo login: demo@kraveapp.date / demo1234`);
     await db.close();
   })().catch((e) => { console.error('Seed failed:', e); process.exit(1); });
 }

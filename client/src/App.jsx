@@ -451,7 +451,7 @@ function AuthScreen({ onAuth }) {
     setBusy(true);
     setError('');
     try {
-      const res = await api.login({ email: 'demo@krave.app', password: 'demo1234' });
+      const res = await api.login({ email: 'demo@kraveapp.date', password: 'demo1234' });
       await onAuth(res.token);
     } catch (err) {
       setError(err.message);
@@ -599,7 +599,7 @@ function AuthScreen({ onAuth }) {
         {SHOW_DEMO && (
           <>
             <button className="btn-ghost btn-block" onClick={demo} disabled={busy}>▶ Try the demo account</button>
-            <p className="auth-note">Demo: demo@krave.app / demo1234 · build 3</p>
+            <p className="auth-note">Demo: demo@kraveapp.date / demo1234 · build 3</p>
           </>
         )}
         <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button> · <button className="link-btn" onClick={() => { window.history.pushState(null, '', '/support'); setView('support'); }}>Contact &amp; privacy requests</button></p>

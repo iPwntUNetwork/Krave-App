@@ -10,6 +10,7 @@
     "test:db": "node scripts/db-check.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1191.0",
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^11.3.0",
     "cors": "^2.8.5",

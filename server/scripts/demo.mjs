@@ -60,7 +60,7 @@ try {
     UPLOADS_DIR: uploadsDir,
   };
   console.log(`[demo] PostgreSQL ready on 127.0.0.1:${port}`);
-  console.log('[demo] Sample login: demo@krave.app / demo1234');
+  console.log('[demo] Sample login: demo@kraveapp.date / demo1234');
   app = spawn(process.execPath, ['index.js'], { cwd: serverDir, env, stdio: 'inherit' });
   app.once('error', (error) => { console.error('[demo] Could not start API:', error); void shutdown(1); });
   app.once('exit', (code) => { void shutdown(code ?? 1); });

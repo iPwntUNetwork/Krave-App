@@ -9,6 +9,7 @@ const { OAuth2Client } = require('google-auth-library');
 const path = require('path');
 const fs = require('fs');
 const db = require('./db');
+const storage = require('./storage');
 
 const app = express();
 const server = http.createServer(app);
@@ -145,7 +146,7 @@ const geocodeLimiter = rateLimit({ windowMs: 60_000, max: 30, message: 'Too many
 
 // ---------- static assets ----------
 app.use('/avatars', express.static(path.join(__dirname, 'public', 'avatars'), { maxAge: '7d' }));
-app.use('/uploads', express.static(uploadsDir, { maxAge: '30d', immutable: true }));
+app.use('/uploads', express.static(uploadsDir, { maxAge: '1h' }));
 app.use(['/avatars', '/uploads'], (req, res) => res.sendStatus(404));
 
 // ---------- helpers ----------
@@ -383,7 +384,7 @@ function geocodeFetch(path) {
     lastGeocodeAt = Date.now();
     const res = await fetch(`${NOMINATIM_URL}${path}`, {
       headers: {
-        'User-Agent': 'KRAVE/1.0 (+https://krave.aetherkey.pro)',
+        'User-Agent': 'KRAVE/1.0 (+https://kraveapp.date)',
         'Accept-Language': 'en',
       },
       signal: AbortSignal.timeout(8000),
@@ -652,14 +653,9 @@ app.delete('/api/me', auth, ah(async (req, res) => {
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
   const photos = await db.all('SELECT url FROM photos WHERE user_id = ?', [me.id]).catch(() => []);
-  for (const ph of photos) {
-    if (ph.url && ph.url.startsWith('/uploads/')) {
-      try { fs.unlinkSync(path.join(uploadsDir, path.basename(ph.url))); } catch { /* gone */ }
-    }
-  }
-  if (me.avatar_url && me.avatar_url.startsWith('/uploads/')) {
-    try { fs.unlinkSync(path.join(uploadsDir, path.basename(me.avatar_url))); } catch { /* gone */ }
-  }
+  const photoUrls = new Set(photos.map((photo) => photo.url).filter(Boolean));
+  for (const url of photoUrls) await storage.deletePhoto(url);
+  if (me.avatar_url && !photoUrls.has(me.avatar_url)) await storage.deletePhoto(me.avatar_url);
   await db.run('DELETE FROM users WHERE id = ?', [me.id]);
   res.json({ ok: true });
 }));
@@ -724,12 +720,12 @@ app.delete('/api/admin/users/:id/photos/:photoId', adminAuth, ah(async (req, res
   if (!user) return res.status(404).json({ error: 'User not found' });
   const photo = await db.get('SELECT id, url FROM photos WHERE id = ? AND user_id = ?', [photoId, userId]);
   if (!photo) return res.status(404).json({ error: 'Photo not found' });
+  await storage.deletePhoto(photo.url);
   await db.run('DELETE FROM photos WHERE id = ? AND user_id = ?', [photoId, userId]);
   if (user.avatar_url === photo.url) {
     const next = await db.get('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id LIMIT 1', [userId]);
     await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [next ? next.url : '', userId]);
   }
-  deletePhotoFile(photo.url);
   res.json({ ok: true });
 }));
 
@@ -755,7 +751,7 @@ app.get('/api/runtime-config', (req, res) => {
 app.get('/api/health', ah(async (req, res) => {
   let dbOk = true;
   try { await db.get('SELECT 1 AS ok'); } catch { dbOk = false; }
-  res.status(dbOk ? 200 : 503).json({ ok: dbOk, app: 'KRAVE', engine: db.engine, time: new Date().toISOString() });
+  res.status(dbOk ? 200 : 503).json({ ok: dbOk, app: 'KRAVE', engine: db.engine, storage: storage.driver, time: new Date().toISOString() });
 }));
 
 // ---------- profile ----------
@@ -1059,47 +1055,19 @@ app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (
 // ---------- photo gallery ----------
 const MAX_PHOTOS = parseInt(process.env.MAX_PHOTOS || '6', 10);
 
-function saveDataUrlPhoto(userId, dataUrl) {
-  const m = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
-  if (!m) throw new Error('Send a JPEG, PNG or WebP image');
-  if (m[2].length > 8 * 1024 * 1024) {
-    const err = new Error('Image too large (max ~6MB)');
-    err.status = 413;
-    throw err;
-  }
-  const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > 6 * 1024 * 1024) {
-    const err = new Error('Image too large (max ~6MB)');
-    err.status = 413;
-    throw err;
-  }
-  const isJpeg = buf[0] === 0xff && buf[1] === 0xd8;
-  const isPng = buf[0] === 0x89 && buf[1] === 0x50;
-  const isWebp = buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP';
-  if (!isJpeg && !isPng && !isWebp) throw new Error('File is not a valid image');
-  const ext = isJpeg ? 'jpg' : isPng ? 'png' : 'webp';
-  const filename = `u${userId}-${Date.now()}-${Math.floor(Math.random() * 1e4)}.${ext}`;
-  fs.writeFileSync(path.join(uploadsDir, filename), buf);
-  return '/uploads/' + filename;
-}
-
-function deletePhotoFile(url) {
-  if (!url || !url.startsWith('/uploads/')) return;
-  try { fs.unlinkSync(path.join(uploadsDir, path.basename(url))); } catch { /* already gone */ }
-}
-
 app.post('/api/me/photos', auth, writeLimiter, ah(async (req, res) => {
   const { dataUrl } = req.body || {};
   const count = Number((await db.get('SELECT COUNT(*) AS c FROM photos WHERE user_id = ?', [req.user.id])).c);
   if (count >= MAX_PHOTOS) return res.status(400).json({ error: `You can have up to ${MAX_PHOTOS} photos` });
   try {
-    const url = saveDataUrlPhoto(req.user.id, dataUrl);
+    const url = await storage.savePhoto(req.user.id, dataUrl);
     await db.run('INSERT INTO photos (user_id, url, position) VALUES (?, ?, ?)', [req.user.id, url, count]);
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     if (!me.avatar_url) await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [url, req.user.id]);
     res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]), { self: true }));
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    const status = e.statusCode === 400 || e.status === 413 ? (e.status || 400) : 503;
+    res.status(status).json({ error: status < 500 ? e.message : 'Photo storage is temporarily unavailable' });
   }
 }));
 
@@ -1108,8 +1076,8 @@ app.delete('/api/me/photos', auth, writeLimiter, ah(async (req, res) => {
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   const row = await db.get('SELECT * FROM photos WHERE user_id = ? AND url = ?', [req.user.id, url]);
   if (!row && url !== me.avatar_url) return res.status(404).json({ error: 'Photo not found' });
+  await storage.deletePhoto(url);
   await db.run('DELETE FROM photos WHERE user_id = ? AND url = ?', [req.user.id, url]);
-  deletePhotoFile(url);
   if (me.avatar_url === url) {
     const next = await db.get('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id LIMIT 1', [req.user.id]);
     await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [next ? next.url : '', req.user.id]);
@@ -1135,15 +1103,16 @@ app.put('/api/me/photos', auth, writeLimiter, ah(async (req, res) => {
 app.post('/api/me/photo', auth, writeLimiter, ah(async (req, res) => {
   const { dataUrl } = req.body || {};
   try {
-    const url = saveDataUrlPhoto(req.user.id, dataUrl);
+    const url = await storage.savePhoto(req.user.id, dataUrl);
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     await db.run('INSERT INTO photos (user_id, url, position) VALUES (?, ?, 0)', [req.user.id, url]);
     await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [url, req.user.id]);
-    if (me.avatar_url && me.avatar_url.startsWith('/uploads/') && me.avatar_url !== url) deletePhotoFile(me.avatar_url);
+    if (me.avatar_url && me.avatar_url !== url) await storage.deletePhoto(me.avatar_url);
     await db.run('DELETE FROM photos WHERE user_id = ? AND url != ?', [req.user.id, url]);
     res.json(await publicUser(await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]), { self: true }));
   } catch (e) {
-    res.status(e.status || 400).json({ error: e.message });
+    const status = e.statusCode === 400 || e.status === 413 ? (e.status || 400) : 503;
+    res.status(status).json({ error: status < 500 ? e.message : 'Photo storage is temporarily unavailable' });
   }
 }));
 
@@ -1435,8 +1404,10 @@ if (fs.existsSync(distPath)) {
   const noCache = (res) => res.set('Cache-Control', 'no-store, must-revalidate');
   app.get('/manifest.json', (req, res) => { noCache(res); res.sendFile(path.join(distPath, 'manifest.json')); });
   app.use(express.static(distPath, {
+    maxAge: '1d',
     setHeaders: (res, filePath) => {
       if (/\.html$/.test(filePath)) noCache(res);
+      else if (filePath.includes(`${path.sep}assets${path.sep}`)) res.set('Cache-Control', 'public, max-age=31536000, immutable');
     },
   }));
   app.get('*', (req, res) => {
@@ -1464,6 +1435,24 @@ async function start() {
   if (db.engine === 'postgres') {
     await db.migrate();
     console.log('Postgres schema ready');
+  }
+  if (storage.driver === 'r2') {
+    const legacy = await db.all("SELECT url FROM photos WHERE url LIKE '/uploads/%' UNION SELECT avatar_url AS url FROM users WHERE avatar_url LIKE '/uploads/%'");
+    let migrated = 0;
+    for (const row of legacy) {
+      let publicUrl;
+      try { publicUrl = await storage.migrateLocalPhoto(row.url); }
+      catch (error) {
+        if (error.code === 'ENOENT') { console.warn('[storage] Legacy local photo file is missing; leaving its database URL unchanged'); continue; }
+        throw error;
+      }
+      if (!publicUrl) continue;
+      await db.run('UPDATE photos SET url = ? WHERE url = ?', [publicUrl, row.url]);
+      await db.run('UPDATE users SET avatar_url = ? WHERE avatar_url = ?', [publicUrl, row.url]);
+      await storage.deletePhoto(row.url);
+      migrated += 1;
+    }
+    if (migrated) console.log(`[storage] Migrated ${migrated} legacy local photo URLs to R2`);
   }
   // Demo seeding is opt-in and never runs on production deployments.
   if (!IS_PROD && process.env.SEED_ON_EMPTY === 'true') {
