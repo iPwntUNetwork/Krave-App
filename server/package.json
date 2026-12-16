@@ -1,7 +1,7 @@
 {
   "name": "krave-server",
   "version": "1.0.0",
-  "description": "KRAVE \u2014 Hookups, Party, Play. Location-based social app backend (Skout replacement MVP)",
+  "description": "KRAVE — Hookups, Party, Play. Location-based social app backend (Skout replacement MVP)",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
@@ -10,6 +10,7 @@
     "test:db": "node scripts/db-check.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1191.0",
     "bcryptjs": "^2.4.3",
     "better-sqlite3": "^11.3.0",
     "cors": "^2.8.5",

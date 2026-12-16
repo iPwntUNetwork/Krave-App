@@ -1,8 +1,8 @@
 # Self-host KRAVE on a Linux VPS. PostgreSQL is bundled in the app image;
-# Caddy provides public HTTPS for krave.aetherkey.pro.
+# Caddy provides public HTTPS for kraveapp.date; Cloudflare R2 serves profile images.
 #   cp .env.example .env       # set secrets, Resend key + verified sender, and ADMIN_EMAILS
 #   docker compose up -d --build
-# Mount/persist /data for the PostgreSQL cluster and profile uploads.
+# Persist /data for PostgreSQL and legacy local uploads; new production photos use R2.
 services:
   app:
     build: .
@@ -15,10 +15,16 @@ services:
       DATABASE_SSL: "false"
       SEED_ON_EMPTY: ${SEED_ON_EMPTY:-false}
       UPLOADS_DIR: /data/uploads
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-r2}
+      R2_ACCOUNT_ID: ${R2_ACCOUNT_ID:-}
+      R2_ACCESS_KEY_ID: ${R2_ACCESS_KEY_ID:-}
+      R2_SECRET_ACCESS_KEY: ${R2_SECRET_ACCESS_KEY:-}
+      R2_BUCKET: ${R2_BUCKET:-}
+      R2_PUBLIC_URL: ${R2_PUBLIC_URL:-}
       PGDATA: /data/postgres
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
-      APP_URL: ${APP_URL:-https://krave.aetherkey.pro}
+      APP_URL: ${APP_URL:-https://kraveapp.date}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-KRAVE <noreply@localhost>}
     expose:

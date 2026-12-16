@@ -1,4 +1,4 @@
-krave.aetherkey.pro {
+kraveapp.date {
   encode zstd gzip
   reverse_proxy app:3000
 }
