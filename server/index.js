@@ -18,7 +18,7 @@ const corsOrigins = (process.env.CORS_ORIGIN || '').split(',').map((s) => s.trim
 const io = new Server(server, { cors: { origin: corsOrigins.length ? corsOrigins : false } });
 
 const IS_PROD = process.env.NODE_ENV === 'production';
-const DEMO_AUTH_ENABLED = !IS_PROD && process.env.DEMO_AUTH_ENABLED === 'true';
+const DEMO_AUTH_ENABLED = !IS_PROD && process.env.DEMO_AUTH_ENABLED === 'true' && process.env.SEED_ON_EMPTY === 'true';
 const PORT = process.env.PORT || 3000;
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const extraImageOrigins = [];
