@@ -85,27 +85,56 @@ input, select, textarea { font-family: inherit; }
 
 .tabbar {
   display: flex;
+  align-items: stretch;
   border-top: 1px solid var(--border);
   flex-shrink: 0;
   background: #0d0d10;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .tabbar button {
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 66px;
   background: none;
   border: none;
-  padding: 10px 4px 12px;
-  font-size: 22px;
+  padding: 8px 1px 7px;
   color: var(--muted);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
+  display: grid;
+  grid-template-rows: 25px 14px;
+  justify-items: center;
+  align-content: center;
+  gap: 3px;
   position: relative;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.tabbar button span { font-size: 12px; font-weight: 600; }
+.tabbar-icon {
+  width: 28px;
+  height: 25px;
+  display: grid;
+  place-items: center;
+  font-size: 21px;
+  line-height: 1;
+}
+
+.tabbar-label {
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  overflow: visible;
+  white-space: nowrap;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 650;
+  letter-spacing: -.015em;
+}
+
 .tabbar button.active { color: var(--primary); }
+.tabbar button:focus-visible { outline: 2px solid var(--primary); outline-offset: -3px; border-radius: 8px; }
 
 .badge {
   background: var(--primary);
@@ -121,6 +150,14 @@ input, select, textarea { font-family: inherit; }
   justify-content: center;
   padding: 0 5px;
   margin-left: 4px;
+}
+
+.tabbar-label .badge {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  margin-left: 0;
+  font-size: 9px;
 }
 
 /* ---------- generic ---------- */
@@ -1852,8 +1889,9 @@ body { background: #0d0f0c; color: var(--text); }
 .nearby-grid .search-card:hover { transform: translateY(-2px); border-color: rgba(99, 201, 255, .35); }
 .nearby-grid .search-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 @media (max-width: 370px) {
-  .tabbar button { font-size: 19px; padding-inline: 1px; }
-  .tabbar button span { font-size: 10px; }
+  .tabbar button { padding-inline: 0; }
+  .tabbar-icon { font-size: 20px; }
+  .tabbar-label { font-size: 9px; }
 }
 
 /* ---------- introductory messages and chat quota ---------- */
