@@ -59,7 +59,7 @@ Signup, login, Google auth and password-reset endpoints share an in-memory limit
 
 New email/password accounts cannot log in until they click a single-use verification link sent through Resend; the link expires after 24 hours. Users can request a fresh link on the signup confirmation screen or after a blocked login. Google sign-ins rely on Google's verified-email claim. Existing email/password accounts without a verification timestamp must verify once; they can request a link after their first blocked login.
 
-Passwords are checked in memory and stored only as salted bcrypt hashes (cost 12); request logging does not record request bodies. Password-reset updates also write a bcrypt hash, never the submitted password. Seed accounts receive random throwaway credentials and only their hashes are persisted. Passwordless demo login is available only when the non-production demo runner explicitly enables it.
+Passwords are checked in memory and stored only as salted bcrypt hashes (cost 12); request logging does not record request bodies. Password-reset updates also write a bcrypt hash, never the submitted password. Seed accounts receive random throwaway credentials and only their hashes are persisted. Passwordless demo login is available only when the non-production demo runner explicitly enables it. Members can also register up to ten discoverable WebAuthn passkeys in Profile and use one for passwordless sign-in; existing email/password and linked Google sign-in methods remain available. Passkey credential public keys, counters, and device labels are stored server-side, while expiring, single-use challenges protect registration and authentication. Registration/removal requires a session issued within the past 15 minutes. Email verification, age, and suspension checks still apply to passkey sign-in.
 
 ## 💻 Run locally
 
@@ -89,7 +89,9 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `EMAIL_FROM` | *(unset)* | Sender address/name on a verified Resend domain. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | *(unset)* | Optional Web Push VAPID key pair. Keep the private key secret and stable. |
 | `VAPID_SUBJECT` | `https://kraveapp.date/support` | Contact URI included with Web Push requests. |
-| `APP_URL` | `https://kraveapp.date` | Public base URL used in account-verification and password-reset links. |
+| `APP_URL` | `https://kraveapp.date` | Public base URL used in account-verification/password-reset links and as the default WebAuthn origin/RP host. |
+| `WEBAUTHN_RP_ID` | hostname from `APP_URL` | Optional WebAuthn relying-party ID; set only to the app hostname (for example `kraveapp.date`, no scheme/path). |
+| `WEBAUTHN_ORIGINS` | origin from `APP_URL` | Optional comma-separated exact WebAuthn origins for intentionally supported app origins. |
 | `SWIPE_LIMIT` | `25` | New swipes allowed per account in a rolling 24-hour period. |
 | `PORT` | `3000` | Internal app port, proxied by Caddy in the VPS Compose setup. |
 | `SEED_ON_EMPTY` | `false` | Seed fake users only in a throwaway test database. |
@@ -133,7 +135,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 
 ## Features
 
-- **Auth** — email/password with bcrypt and mandatory email verification, 24-hour single-use confirmation links, verified Google sign-in, and JWT sessions (7 days)
+- **Auth** — email/password with bcrypt and mandatory email verification, passkey registration/passwordless sign-in, 24-hour single-use confirmation links, verified Google sign-in, and JWT sessions (7 days)
 - **Profiles & privacy** — name, age, gender, bio, interests, suburb, GPS, **"Show me"** preference (everyone / women / men / non-binary), hide from Discover/Search (existing matches and chats stay available), and self-service account/data deletion
 - **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels; production uploads go to Cloudflare R2 and are served from its custom CDN domain
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
@@ -168,6 +170,10 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | GET | `/api/matches` | Mutual matches and intro conversations + unread counts |
 | GET / POST | `/api/messages/:userId` | Load or send a chat; unmatched sends are capped at 3 per rolling 24 hours until mutual match |
 | POST | `/api/auth/forgot`, `/api/auth/reset` | Password reset flow |
+| POST | `/api/auth/passkey/options`, `/api/auth/passkey/verify` | Passwordless passkey sign-in |
+| GET | `/api/passkeys` | List the signed-in member’s saved passkeys |
+| POST | `/api/passkeys/registration/options`, `/api/passkeys/registration/verify` | Register a passkey (requires recent sign-in) |
+| DELETE | `/api/passkeys` | Remove one of the signed-in member’s passkeys (requires recent sign-in) |
 | DELETE | `/api/me` | Delete account and associated data |
 | POST | `/api/support` | Public, rate-limited privacy/support request form |
 | GET / POST / DELETE | `/api/admin/support-requests` | Admin-only inbox, resolve and delete requests |

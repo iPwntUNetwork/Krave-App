@@ -10,6 +10,12 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const webPush = require('web-push');
+const {
+  generateRegistrationOptions,
+  verifyRegistrationResponse,
+  generateAuthenticationOptions,
+  verifyAuthenticationResponse,
+} = require('@simplewebauthn/server');
 const db = require('./db');
 const storage = require('./storage');
 
@@ -263,6 +269,55 @@ async function auth(req, res, next) {
   } catch {
     return res.status(401).json({ error: 'Invalid session' });
   }
+}
+
+function recentAuth(req, res, next) {
+  const issuedAtMs = Number(req.user?.iat) * 1000;
+  if (!issuedAtMs || Date.now() - issuedAtMs > 15 * 60_000) {
+    return res.status(403).json({ error: 'For security, please sign in again before managing passkeys.', code: 'RECENT_AUTH_REQUIRED' });
+  }
+  next();
+}
+
+function webauthnConfig(req) {
+  const configuredUrl = process.env.APP_URL || (IS_PROD ? 'https://kraveapp.date' : '');
+  let appOrigin = '';
+  let rpId = process.env.WEBAUTHN_RP_ID || '';
+  try {
+    if (configuredUrl) {
+      const parsed = new URL(configuredUrl);
+      appOrigin = parsed.origin;
+      if (!rpId) rpId = parsed.hostname;
+    }
+  } catch { /* fall back to request host in development */ }
+  const configuredOrigins = (process.env.WEBAUTHN_ORIGINS || '').split(',').map((value) => value.trim()).filter(Boolean);
+  const requestOrigin = `${req.protocol}://${req.get('host')}`;
+  const expectedOrigins = configuredOrigins.length
+    ? configuredOrigins
+    : [appOrigin || requestOrigin];
+  if (!IS_PROD) {
+    for (const origin of ['http://localhost:5173', 'http://127.0.0.1:5173', 'http://localhost:3000', 'http://127.0.0.1:3000']) {
+      if (!expectedOrigins.includes(origin)) expectedOrigins.push(origin);
+    }
+  }
+  if (!rpId) {
+    try { rpId = new URL(requestOrigin).hostname; } catch { rpId = 'localhost'; }
+  }
+  return { rpId, expectedOrigins };
+}
+
+async function saveWebAuthnChallenge({ flowId, userId = null, ceremony, challenge }) {
+  await db.run("DELETE FROM webauthn_challenges WHERE created_at < datetime('now', '-10 minutes')");
+  await db.run('INSERT INTO webauthn_challenges (flow_id, user_id, ceremony, challenge) VALUES (?, ?, ?, ?)', [flowId, userId, ceremony, challenge]);
+}
+
+async function consumeWebAuthnChallenge(flowId, ceremony) {
+  if (typeof flowId !== 'string' || !/^[a-f0-9]{64}$/.test(flowId)) return null;
+  const row = await db.get('DELETE FROM webauthn_challenges WHERE flow_id = ? AND ceremony = ? RETURNING *', [flowId, ceremony]);
+  if (!row) return null;
+  const createdAt = new Date(isoTime(row.created_at)).getTime();
+  if (!Number.isFinite(createdAt) || Date.now() - createdAt > 5 * 60_000) return null;
+  return row;
 }
 
 async function adminAuth(req, res, next) {
@@ -683,6 +738,55 @@ app.post('/api/auth/register', authLimiter, ah(async (req, res) => {
   res.status(201).json({ verificationRequired: true, email: user.email, emailSent });
 }));
 
+app.post('/api/auth/passkey/options', authLimiter, ah(async (req, res) => {
+  const { rpId } = webauthnConfig(req);
+  const options = await generateAuthenticationOptions({ rpID: rpId, allowCredentials: [], userVerification: 'required' });
+  const flowId = crypto.randomBytes(32).toString('hex');
+  await saveWebAuthnChallenge({ flowId, ceremony: 'authentication', challenge: options.challenge });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ flowId, options });
+}));
+
+app.post('/api/auth/passkey/verify', authLimiter, ah(async (req, res) => {
+  const { flowId, response } = req.body || {};
+  const challenge = await consumeWebAuthnChallenge(flowId, 'authentication');
+  if (!challenge || !response?.id) return res.status(400).json({ error: 'Passkey sign-in expired or invalid. Please try again.' });
+  const stored = await db.get('SELECT * FROM passkeys WHERE credential_id = ?', [response.id]);
+  if (!stored) return res.status(401).json({ error: 'No matching passkey was found. Try another sign-in method.' });
+  let transports = [];
+  try { transports = JSON.parse(stored.transports || '[]'); } catch { transports = []; }
+  try {
+    const { rpId, expectedOrigins } = webauthnConfig(req);
+    const verification = await verifyAuthenticationResponse({
+      response,
+      expectedChallenge: challenge.challenge,
+      expectedOrigin: expectedOrigins,
+      expectedRPID: rpId,
+      requireUserVerification: true,
+      credential: {
+        id: stored.credential_id,
+        publicKey: Buffer.from(stored.public_key, 'base64url'),
+        counter: Number(stored.counter) || 0,
+        transports,
+      },
+    });
+    if (!verification.verified) return res.status(401).json({ error: 'Passkey sign-in could not be verified.' });
+    const counterUpdate = await db.run("UPDATE passkeys SET counter = ?, last_used_at = datetime('now') WHERE credential_id = ? AND counter <= ?", [verification.authenticationInfo.newCounter, stored.credential_id, verification.authenticationInfo.newCounter]);
+    if (!counterUpdate.changes) return res.status(401).json({ error: 'Passkey sign-in could not be verified.' });
+    const user = await db.get('SELECT * FROM users WHERE id = ?', [stored.user_id]);
+    if (!user) return res.status(401).json({ error: 'Account not found' });
+    if (!user.email_verified_at) return res.status(403).json({ error: 'Please verify your email address before logging in', code: 'EMAIL_NOT_VERIFIED' });
+    if (!Number.isInteger(Number(user.age)) || Number(user.age) < 18) return res.status(403).json({ error: 'You must be 18 or older to use KRAVE' });
+    if (accountIsSuspended(user)) return res.status(403).json({ error: suspensionMessage(user) });
+    const token = signToken(user);
+    setAuthCookie(res, token);
+    res.json({ token, user: await publicUser(user, { self: true }) });
+  } catch (error) {
+    console.warn('[passkey] Authentication verification failed:', error.message);
+    res.status(401).json({ error: 'Passkey sign-in could not be verified.' });
+  }
+}));
+
 app.post('/api/auth/login', authLimiter, ah(async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) return res.status(400).json({ error: 'Email and password are required' });
@@ -855,6 +959,81 @@ app.post('/api/auth/reset', authLimiter, ah(async (req, res) => {
   if (Number.isFinite(exp) && exp < Date.now()) return res.status(400).json({ error: 'This reset link has expired — request a new one' });
   await db.run('UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?', [bcrypt.hashSync(password, BCRYPT_ROUNDS), row.user_id]);
   await db.run('UPDATE password_resets SET used = 1 WHERE id = ?', [row.id]);
+  res.json({ ok: true });
+}));
+
+app.get('/api/passkeys', auth, ah(async (req, res) => {
+  const rows = await db.all('SELECT credential_id, label, created_at, last_used_at FROM passkeys WHERE user_id = ? ORDER BY created_at ASC', [req.user.id]);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(rows.map((row) => ({ ...row, created_at: isoTime(row.created_at), last_used_at: isoTime(row.last_used_at) })));
+}));
+
+app.post('/api/passkeys/registration/options', auth, recentAuth, writeLimiter, ah(async (req, res) => {
+  const user = await db.get('SELECT id, email, name FROM users WHERE id = ?', [req.user.id]);
+  const existing = await db.all('SELECT credential_id, transports FROM passkeys WHERE user_id = ?', [req.user.id]);
+  if (existing.length >= 10) return res.status(400).json({ error: 'You can save up to 10 passkeys on your account' });
+  const { rpId } = webauthnConfig(req);
+  const userId = crypto.createHash('sha256').update(`${JWT_SECRET}:webauthn:${user.id}`).digest().subarray(0, 32);
+  const options = await generateRegistrationOptions({
+    rpName: 'KRAVE App',
+    rpID: rpId,
+    userID: userId,
+    userName: user.email,
+    userDisplayName: user.name || user.email,
+    attestationType: 'none',
+    excludeCredentials: existing.map((credential) => {
+      let transports = [];
+      try { transports = JSON.parse(credential.transports || '[]'); } catch { transports = []; }
+      return { id: credential.credential_id, transports };
+    }),
+    authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+  });
+  const flowId = crypto.randomBytes(32).toString('hex');
+  await saveWebAuthnChallenge({ flowId, userId: req.user.id, ceremony: 'registration', challenge: options.challenge });
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ flowId, options });
+}));
+
+app.post('/api/passkeys/registration/verify', auth, recentAuth, writeLimiter, ah(async (req, res) => {
+  const { flowId, response, label } = req.body || {};
+  const challenge = await consumeWebAuthnChallenge(flowId, 'registration');
+  if (!challenge || Number(challenge.user_id) !== Number(req.user.id)) return res.status(400).json({ error: 'Passkey setup expired or invalid. Please try again.' });
+  const cleanLabel = typeof label === 'string' ? label.trim() : '';
+  if (!cleanLabel || cleanLabel.length > 60) return res.status(400).json({ error: 'Passkey name must be between 1 and 60 characters' });
+  if (!response) return res.status(400).json({ error: 'Passkey response is required' });
+  const { rpId, expectedOrigins } = webauthnConfig(req);
+  let verification;
+  try {
+    verification = await verifyRegistrationResponse({
+      response,
+      expectedChallenge: challenge.challenge,
+      expectedOrigin: expectedOrigins,
+      expectedRPID: rpId,
+      requireUserVerification: true,
+    });
+  } catch (error) {
+    console.warn('[passkey] Registration verification failed:', error.message);
+    return res.status(400).json({ error: 'Passkey could not be verified. Please try again.' });
+  }
+  if (!verification.verified || !verification.registrationInfo) return res.status(400).json({ error: 'Passkey could not be verified. Please try again.' });
+  const credential = verification.registrationInfo.credential;
+  const duplicate = await db.get('SELECT user_id FROM passkeys WHERE credential_id = ?', [credential.id]);
+  if (duplicate) return res.status(409).json({ error: 'This passkey is already saved to a KRAVE account' });
+  const existingCount = await db.get('SELECT COUNT(*) AS count FROM passkeys WHERE user_id = ?', [req.user.id]);
+  if (Number(existingCount?.count) >= 10) return res.status(400).json({ error: 'You can save up to 10 passkeys on your account' });
+  const transports = credential.transports || response.response?.transports || [];
+  await db.run(
+    'INSERT INTO passkeys (credential_id, user_id, public_key, counter, transports, label) VALUES (?, ?, ?, ?, ?, ?)',
+    [credential.id, req.user.id, Buffer.from(credential.publicKey).toString('base64url'), credential.counter, JSON.stringify(transports), cleanLabel]
+  );
+  res.json({ ok: true, passkey: { id: credential.id, label: cleanLabel } });
+}));
+
+app.delete('/api/passkeys', auth, recentAuth, writeLimiter, ah(async (req, res) => {
+  const credentialId = typeof req.body?.credentialId === 'string' ? req.body.credentialId : '';
+  if (!credentialId || credentialId.length > 1024) return res.status(400).json({ error: 'Choose a valid passkey' });
+  const result = await db.run('DELETE FROM passkeys WHERE credential_id = ? AND user_id = ?', [credentialId, req.user.id]);
+  if (!result.changes) return res.status(404).json({ error: 'Passkey not found on this account' });
   res.json({ ok: true });
 }));
 
