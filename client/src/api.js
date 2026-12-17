@@ -15,6 +15,12 @@ export function getPreviewAuthFallback() {
   return getRuntimeConfig().then((config) => config.previewAuthFallback === true);
 }
 
+export async function getProtectedMediaUrl(path) {
+  const token = getToken();
+  if (!token || !(await getPreviewAuthFallback())) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}token=${encodeURIComponent(token)}`;
+}
+
 // The session lives in an HttpOnly cookie set by the server. Keep a copy in
 // memory only for the current tab; never persist the token in JS-readable
 // storage where an XSS or extension could exfiltrate it.
@@ -99,10 +105,14 @@ export const api = {
   matches: () => req('/matches'),
   conversation: (userId) => req(`/messages/${userId}`),
   sendMessage: (userId, text) => req(`/messages/${userId}`, { method: 'POST', body: JSON.stringify({ text }) }),
+  sendImageMessage: (userId, dataUrl, text = '') => req(`/messages/${userId}/image`, { method: 'POST', body: JSON.stringify({ dataUrl, text }) }),
   user: (id) => req(`/users/${id}`),
   geocode: (q) => req('/geocode?q=' + encodeURIComponent(q)),
   reverseGeocode: (lat, lng) => req(`/geocode/reverse?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`),
   uploadPhoto: (dataUrl) => req('/me/photos', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
+  privatePhotos: () => req('/me/private-photos'),
+  uploadPrivatePhoto: (dataUrl) => req('/me/private-photos', { method: 'POST', body: JSON.stringify({ dataUrl }) }),
+  deletePrivatePhoto: (id) => req(`/me/private-photos/${id}`, { method: 'DELETE' }),
   deletePhoto: (url) => req('/me/photos', { method: 'DELETE', body: JSON.stringify({ url }) }),
   reorderPhotos: (order) => req('/me/photos', { method: 'PUT', body: JSON.stringify({ order }) }),
   likes: () => req('/likes'),

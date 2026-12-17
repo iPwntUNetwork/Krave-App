@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { S3Client, PutObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 
 const IS_PROD = process.env.NODE_ENV === 'production';
 const driver = process.env.STORAGE_DRIVER || (IS_PROD ? 'r2' : 'local');
@@ -12,6 +12,9 @@ fs.mkdirSync(uploadsDir, { recursive: true });
 let r2 = null;
 let publicUrl = '';
 let publicPathPrefix = '';
+const privateBucket = driver === 'r2' ? String(process.env.R2_PRIVATE_BUCKET || '').trim() : '';
+const privateDir = path.join(process.env.DATA_DIR || __dirname, 'private-media');
+fs.mkdirSync(privateDir, { recursive: true });
 if (driver === 'r2') {
   const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL } = process.env;
   if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET || !R2_PUBLIC_URL) {
@@ -82,6 +85,81 @@ async function savePhoto(userId, dataUrl) {
   return `/uploads/${filename}`;
 }
 
+function privateMediaEnabled() {
+  return driver === 'local' || Boolean(privateBucket && privateBucket !== process.env.R2_BUCKET);
+}
+
+function privateMediaError() {
+  const error = new Error('Private image storage is not configured. Set R2_PRIVATE_BUCKET to a separate non-public R2 bucket, not R2_BUCKET.');
+  error.statusCode = 503;
+  return error;
+}
+
+function privateObjectKey(userId, dataUrl, category) {
+  if (!['private', 'message-images'].includes(category)) throw invalidImage('Unsupported private image type');
+  const { buffer, extension, contentType } = decodeImage(dataUrl);
+  const key = `${category}/u${userId}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}.${extension}`;
+  return { key, buffer, contentType };
+}
+
+function assertPrivateKey(key) {
+  if (typeof key !== 'string' || !/^(?:private|message-images)\/u[0-9]+-[0-9]+-[a-f0-9]{16}\.(?:jpg|png|webp)$/.test(key)) {
+    throw new Error('Invalid private media key');
+  }
+  return key;
+}
+
+async function savePrivateMedia(userId, dataUrl, category) {
+  const { key, buffer, contentType } = privateObjectKey(userId, dataUrl, category);
+  if (driver === 'r2') {
+    if (!privateMediaEnabled()) throw privateMediaError();
+    await r2.send(new PutObjectCommand({
+      Bucket: privateBucket,
+      Key: key,
+      Body: buffer,
+      ContentLength: buffer.length,
+      ContentType: contentType,
+      CacheControl: 'private, no-store',
+    }));
+  } else {
+    const destination = path.resolve(privateDir, key);
+    if (!destination.startsWith(`${path.resolve(privateDir)}${path.sep}`)) throw new Error('Invalid private media path');
+    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+    await fs.promises.writeFile(destination, buffer, { flag: 'wx' });
+  }
+  return key;
+}
+
+async function getPrivateMedia(rawKey) {
+  const key = assertPrivateKey(rawKey);
+  if (driver === 'r2') {
+    if (!privateMediaEnabled()) throw privateMediaError();
+    const object = await r2.send(new GetObjectCommand({ Bucket: privateBucket, Key: key }));
+    const contentType = ['image/jpeg', 'image/png', 'image/webp'].includes(object.ContentType) ? object.ContentType : '';
+    if (!contentType || !object.Body?.transformToByteArray) throw new Error('Private image could not be read');
+    return { buffer: Buffer.from(await object.Body.transformToByteArray()), contentType };
+  }
+  const destination = path.resolve(privateDir, key);
+  if (!destination.startsWith(`${path.resolve(privateDir)}${path.sep}`)) throw new Error('Invalid private media path');
+  const extension = path.extname(key).toLowerCase();
+  const contentType = extension === '.jpg' ? 'image/jpeg' : extension === '.png' ? 'image/png' : 'image/webp';
+  return { buffer: await fs.promises.readFile(destination), contentType };
+}
+
+async function deletePrivateMedia(rawKey) {
+  const key = assertPrivateKey(rawKey);
+  if (driver === 'r2') {
+    if (!privateMediaEnabled()) throw privateMediaError();
+    await r2.send(new DeleteObjectCommand({ Bucket: privateBucket, Key: key }));
+    return;
+  }
+  const destination = path.resolve(privateDir, key);
+  if (!destination.startsWith(`${path.resolve(privateDir)}${path.sep}`)) throw new Error('Invalid private media path');
+  await fs.promises.unlink(destination).catch((error) => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+}
+
 async function migrateLocalPhoto(url) {
   if (driver !== 'r2' || typeof url !== 'string' || !url.startsWith('/uploads/')) return null;
   const filename = path.basename(url.slice('/uploads/'.length));
@@ -125,4 +203,4 @@ async function deletePhoto(url) {
   await r2.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
 }
 
-module.exports = { driver, savePhoto, migrateLocalPhoto, deletePhoto };
+module.exports = { driver, privateMediaEnabled, savePhoto, savePrivateMedia, getPrivateMedia, deletePrivateMedia, migrateLocalPhoto, deletePhoto };
