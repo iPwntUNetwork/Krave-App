@@ -55,6 +55,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 - [ ] Deploy with `docker compose up -d --build`; confirm app, bundled PostgreSQL and Caddy are healthy and `/api/health` reports PostgreSQL.
 - [ ] Configure an external uptime monitor for `https://kraveapp.date/api/health`; verify alerts and VPS log retention/rotation.
 - [ ] Verify signup/age/legal gates, reset email, report moderation, match/chat, account deletion, and PWA install on real devices.
+- [ ] Test passkey registration, passwordless login, password login fallback, passkey removal, and email-verification denial on supported HTTPS browsers/devices; confirm configured `APP_URL`/WebAuthn RP host and origins match the public site.
 - [ ] Schedule off-server backups and perform a restore test.
 
 ## Verification performed in this workspace

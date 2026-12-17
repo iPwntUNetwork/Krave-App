@@ -150,6 +150,24 @@ CREATE TABLE IF NOT EXISTS notification_email_log (
   last_sent_at TEXT NOT NULL,
   PRIMARY KEY(user_id, event_type)
 );
+CREATE TABLE IF NOT EXISTS passkeys (
+  credential_id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_key TEXT NOT NULL,
+  counter INTEGER NOT NULL DEFAULT 0,
+  transports TEXT DEFAULT '[]',
+  label TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now')),
+  last_used_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+  flow_id TEXT PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  ceremony TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  created_at TEXT DEFAULT (datetime('now'))
+);
 `);
 
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
@@ -221,6 +239,7 @@ function createPostgres() {
       'INSERT INTO likes (from_user, to_user, type) VALUES ($1, $2, $3) ON CONFLICT (from_user, to_user) DO UPDATE SET type = EXCLUDED.type');
     out = out.replace(/INSERT OR IGNORE INTO blocks \(blocker_id, blocked_id\) VALUES \(\$\d+, \$\d+\)/i,
       'INSERT INTO blocks (blocker_id, blocked_id) VALUES ($1, $2) ON CONFLICT (blocker_id, blocked_id) DO NOTHING');
+    out = out.replace(/datetime\('now',\s*'-([0-9.]+) minutes'\)/gi, "now() - interval '$1 minutes'");
     out = out.replace(/datetime\('now',\s*'-24 hours'\)/gi, "now() - interval '24 hours'");
     out = out.replace(/datetime\('now'\)/gi, 'now()');
     return out;
@@ -364,6 +383,24 @@ CREATE TABLE IF NOT EXISTS notification_email_log (
   event_type TEXT NOT NULL,
   last_sent_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY(user_id, event_type)
+);
+CREATE TABLE IF NOT EXISTS passkeys (
+  credential_id TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_key TEXT NOT NULL,
+  counter BIGINT NOT NULL DEFAULT 0,
+  transports TEXT DEFAULT '[]',
+  label TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now(),
+  last_used_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user ON passkeys(user_id);
+CREATE TABLE IF NOT EXISTS webauthn_challenges (
+  flow_id TEXT PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  ceremony TEXT NOT NULL,
+  challenge TEXT NOT NULL,
+  created_at TIMESTAMPTZ DEFAULT now()
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_hidden_from_discover INTEGER NOT NULL DEFAULT 0;

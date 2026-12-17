@@ -1,7 +1,9 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
+import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { api, getPreviewAuthFallback, getRuntimeConfig, getToken, setToken } from './api';
 import AdminPanel from './AdminPanel';
+import './passkey.css';
 
 const AU_SUBURBS = [
   'Melbourne CBD', 'Fitzroy', 'St Kilda', 'Brunswick', 'Richmond', 'South Yarra',
@@ -387,6 +389,21 @@ function AuthScreen({ onAuth }) {
   const [googleCredential, setGoogleCredential] = useState('');
   const [googleProfile, setGoogleProfile] = useState(null);
   const autoLocated = useRef(false);
+
+  const loginWithPasskey = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      if (!window.PublicKeyCredential || !window.isSecureContext) throw new Error('Passkeys require a supported browser and a secure connection.');
+      const { flowId, options } = await api.passkeyLoginOptions();
+      const response = await startAuthentication({ optionsJSON: options });
+      const result = await api.passkeyLoginVerify(flowId, response);
+      await onAuth(result.token);
+    } catch (err) {
+      setError(err.name === 'NotAllowedError' ? 'Passkey sign-in was cancelled or timed out. Please try again.' : err.message);
+    }
+    setBusy(false);
+  };
   useEffect(() => {
     getRuntimeConfig().then((c) => { setGoogleClientId(c.googleClientId || ''); setDemoEnabled(c.demoEnabled === true); });
   }, []);
@@ -693,7 +710,13 @@ function AuthScreen({ onAuth }) {
           )}
         </form>
         {mode === 'login' && (
-          <button className="btn-ghost btn-block" onClick={() => setView('forgot')}>Forgot password?</button>
+          <>
+            <div className="auth-divider"><span>or sign in without a password</span></div>
+            <button type="button" className="btn-ghost btn-block" onClick={loginWithPasskey} disabled={busy}>
+              {busy ? 'Please wait…' : 'Sign in with a passkey'}
+            </button>
+            <button type="button" className="btn-ghost btn-block" onClick={() => setView('forgot')}>Forgot password?</button>
+          </>
         )}
         {demoEnabled && (
           <>
@@ -1720,7 +1743,59 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
   const [photoBusy, setPhotoBusy] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoStatus, setGeoStatus] = useState('');
+  const [passkeys, setPasskeys] = useState([]);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyMessage, setPasskeyMessage] = useState('');
+  const [passkeyError, setPasskeyError] = useState('');
   const fileRef = useRef(null);
+
+  const refreshPasskeys = async () => {
+    try { setPasskeys(await api.passkeys()); }
+    catch (err) { setPasskeyError(err.message); }
+  };
+  useEffect(() => { refreshPasskeys(); }, []);
+
+  const addPasskey = async () => {
+    const label = window.prompt('Give this passkey a name, such as “iPhone” or “Laptop”.');
+    if (label === null) return;
+    if (!label.trim() || label.trim().length > 60) {
+      setPasskeyError('Passkey name must be between 1 and 60 characters.');
+      return;
+    }
+    setPasskeyBusy(true);
+    setPasskeyError('');
+    setPasskeyMessage('');
+    try {
+      if (!window.PublicKeyCredential || !window.isSecureContext) throw new Error('Passkeys require a supported browser and a secure connection.');
+      const { flowId, options } = await api.passkeyRegistrationOptions();
+      const response = await startRegistration({ optionsJSON: options });
+      await api.passkeyRegistrationVerify(flowId, response, label.trim());
+      setPasskeyMessage('Passkey saved. You can use it to sign in without your password.');
+      await refreshPasskeys();
+    } catch (err) {
+      setPasskeyError(err.name === 'NotAllowedError' ? 'Passkey setup was cancelled or timed out.' : err.message);
+    }
+    setPasskeyBusy(false);
+  };
+
+  const removePasskey = async (credentialId, label) => {
+    const finalPasskey = passkeys.length === 1;
+    const confirmation = finalPasskey
+      ? `Remove the “${label}” passkey? This is your last saved passkey. It will not remove your existing password or linked Google sign-in; make sure you can access at least one of those before continuing.`
+      : `Remove the “${label}” passkey from this account?`;
+    if (!window.confirm(confirmation)) return;
+    setPasskeyBusy(true);
+    setPasskeyError('');
+    setPasskeyMessage('');
+    try {
+      await api.deletePasskey(credentialId);
+      setPasskeyMessage('Passkey removed.');
+      await refreshPasskeys();
+    } catch (err) {
+      setPasskeyError(err.message);
+    }
+    setPasskeyBusy(false);
+  };
 
   const pickPhoto = async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -1856,6 +1931,19 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
       </div>
       <input ref={fileRef} type="file" accept="image/*" className="hidden-input" onChange={pickPhoto} />
       <NotificationSettings onPreferencesChange={onNotificationPreferencesChange} />
+      <section className="passkey-settings">
+        <div className="gallery-head"><span>Passkeys</span><span className="gallery-count">{passkeys.length}/10</span></div>
+        <p className="auth-note">Sign in securely with your device’s fingerprint, face unlock, screen lock, or security key. Keep your existing password or linked Google sign-in as a backup. For security, adding or removing a passkey requires a recent sign-in (within 15 minutes).</p>
+        {passkeys.map((passkey) => (
+          <div className="passkey-row" key={passkey.credential_id}>
+            <span><strong>{passkey.label}</strong><small>Added {passkey.created_at ? new Date(passkey.created_at).toLocaleDateString() : 'date unavailable'}{passkey.last_used_at ? ` · Last used ${new Date(passkey.last_used_at).toLocaleDateString()}` : ''}</small></span>
+            <button type="button" className="btn-ghost btn-small" onClick={() => removePasskey(passkey.credential_id, passkey.label)} disabled={passkeyBusy}>Remove</button>
+          </div>
+        ))}
+        {passkeyError && <div className="error">{passkeyError}</div>}
+        {passkeyMessage && <div className="success">{passkeyMessage}</div>}
+        {passkeys.length < 10 && <button type="button" className="btn-ghost btn-block" onClick={addPasskey} disabled={passkeyBusy}>{passkeyBusy ? 'Please wait…' : 'Add a passkey'}</button>}
+      </section>
       <div className="form">
         <label>Name<input value={form.name} onChange={(e) => set('name', e.target.value)} /></label>
         <div className="form-row">
