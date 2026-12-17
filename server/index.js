@@ -930,7 +930,7 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters or a user ID to search' });
   const pattern = `%${query.toLowerCase()}%`;
   const rows = await db.all(
-    `SELECT id, email, name, age, city, avatar_url, is_banned, ban_until, ban_reason, created_at
+    `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at
      FROM users
      WHERE LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?
      ORDER BY created_at DESC LIMIT 50`,
@@ -941,7 +941,29 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
     created_at: isoTime(user.created_at),
     ban_until: isoTime(user.ban_until),
     is_banned: accountIsSuspended(user),
+    is_admin: isAdminUser(user),
   })));
+}));
+
+app.patch('/api/admin/users/:id/profile-text', adminAuth, writeLimiter, ah(async (req, res) => {
+  const userId = Number(req.params.id);
+  if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id) {
+    return res.status(400).json({ error: 'Choose a valid non-admin member account' });
+  }
+  const target = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [userId]);
+  if (!target) return res.status(404).json({ error: 'User not found' });
+  if (isAdminUser(target)) return res.status(403).json({ error: 'Moderator accounts cannot be edited from this panel' });
+  const rawName = req.body?.name;
+  const rawBio = req.body?.bio;
+  if (typeof rawName !== 'string' || typeof rawBio !== 'string') {
+    return res.status(400).json({ error: 'A display name and bio are required' });
+  }
+  const name = rawName.trim();
+  const bio = rawBio.trim();
+  if (!name || name.length > 60) return res.status(400).json({ error: 'Display name must be between 1 and 60 characters' });
+  if (bio.length > 1000) return res.status(400).json({ error: 'Bio must be 1000 characters or fewer' });
+  await db.run('UPDATE users SET name = ?, bio = ? WHERE id = ?', [name, bio, userId]);
+  res.json({ ok: true, id: userId, name, bio });
 }));
 
 app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {

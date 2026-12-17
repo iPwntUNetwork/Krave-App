@@ -112,7 +112,7 @@ Google sign-in is currently **off**. To enable it:
 
 ### Moderation console
 
-Set `ADMIN_EMAILS=admin1@example.com,admin2@example.com` in the VPS `.env`. Each admin must sign in with a matching KRAVE account; the Profile page then shows **Moderation console**. It contains open/reviewed reports, member search, photo review/removal, temporary or permanent suspension, and the support/privacy inbox. Temporary suspensions expire automatically; lifting a suspension revokes sessions and the member must sign in again. Monitor the support inbox manually because requests do not send email notifications.
+Set `ADMIN_EMAILS=admin1@example.com,admin2@example.com` in the VPS `.env`. Each admin must sign in with a matching KRAVE account; the Profile page then shows **Moderation console**. It contains open/reviewed reports, member search, name/bio editing to remove explicit or abusive wording, photo review/removal, temporary or permanent suspension, and the support/privacy inbox. Temporary suspensions expire automatically; lifting a suspension revokes sessions and the member must sign in again. Monitor the support inbox manually because requests do not send email notifications.
 
 **Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
@@ -171,7 +171,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | DELETE | `/api/me` | Delete account and associated data |
 | POST | `/api/support` | Public, rate-limited privacy/support request form |
 | GET / POST / DELETE | `/api/admin/support-requests` | Admin-only inbox, resolve and delete requests |
-| GET / POST / DELETE | `/api/admin/reports` and moderation routes | Admin-only report review, photo moderation and ban controls |
+| GET / POST / DELETE / PATCH | `/api/admin/reports` and `/api/admin/users/:id/profile-text` | Admin-only report review, name/bio editing, photo moderation and ban controls |
 | POST | `/api/block`, `/api/report` | Safety; new reports alert admins through their selected channels |
 | GET / PUT | `/api/notification-preferences` | Read/update in-app and email alert preferences |
 | GET | `/api/push/config`, `/api/push/status` | Authenticated Web Push availability and subscription status |

@@ -1,4 +1,4 @@
-// Local API smoke test for account visibility and account deletion.
+// Local API smoke test for account visibility, moderation profile-text edits, and account deletion.
 // Run with an isolated local PostgreSQL demo database, never production.
 if (process.env.NODE_ENV === 'production' || process.env.VISIBILITY_TEST_CONFIRM !== 'local') {
   throw new Error('Safety check: run only with NODE_ENV=development and VISIBILITY_TEST_CONFIRM=local');
@@ -17,6 +17,7 @@ const secret = process.env.JWT_SECRET || 'visibility-test-secret-not-for-product
 let server;
 let viewerId;
 let targetId;
+let moderatorId;
 
 async function request(path, token, options = {}) {
   const response = await fetch(`${base}${path}`, {
@@ -49,9 +50,16 @@ function assert(condition, message) {
     [`visibility-target-${suffix}@example.test`, 'test-hash', 'Visibility Target', 31, 'Male', 'Melbourne CBD', -37.8136, 144.9631]
   );
   targetId = target.lastInsertRowid;
+  const moderatorEmail = `visibility-moderator-${suffix}@example.test`;
+  const moderator = await db.run(
+    `INSERT INTO users (email, password_hash, name, age, gender, city, lat, lng, email_verified_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`,
+    [moderatorEmail, 'test-hash', 'Visibility Moderator', 35, 'Non-binary', 'Melbourne CBD', -37.8136, 144.9631]
+  );
+  moderatorId = moderator.lastInsertRowid;
 
   const authToken = (id) => jwt.sign({ id, sv: 1 }, secret, { expiresIn: '5m' });
-  const env = { ...process.env, PORT: String(port), JWT_SECRET: secret, NODE_ENV: 'development', STORAGE_DRIVER: 'local', UPLOADS_DIR: process.env.UPLOADS_DIR || '/tmp/krave-visibility-test-uploads', SEED_ON_EMPTY: 'false' };
+  const env = { ...process.env, PORT: String(port), JWT_SECRET: secret, NODE_ENV: 'development', STORAGE_DRIVER: 'local', UPLOADS_DIR: process.env.UPLOADS_DIR || '/tmp/krave-visibility-test-uploads', SEED_ON_EMPTY: 'false', ADMIN_EMAILS: moderatorEmail };
   server = spawn(process.execPath, ['index.js'], { cwd: __dirname + '/..', env, stdio: 'ignore' });
   for (let i = 0; i < 60; i += 1) {
     try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
@@ -61,6 +69,19 @@ function assert(condition, message) {
 
   const viewerToken = authToken(viewerId);
   const targetToken = authToken(targetId);
+  const moderatorToken = authToken(moderatorId);
+  const nonAdminEdit = await request(`/api/admin/users/${targetId}/profile-text`, viewerToken, {
+    method: 'PATCH', body: JSON.stringify({ name: 'Edited Member', bio: 'Clean bio' }),
+  });
+  assert(nonAdminEdit.status === 403, 'Non-admin account could edit another member’s profile text');
+  const profileTextEdit = await request(`/api/admin/users/${targetId}/profile-text`, moderatorToken, {
+    method: 'PATCH', body: JSON.stringify({ name: 'Visibility Clean Member', bio: 'Cleaned profile description' }),
+  });
+  assert(profileTextEdit.status === 200 && profileTextEdit.data.name === 'Visibility Clean Member' && profileTextEdit.data.bio === 'Cleaned profile description', 'Moderator could not edit member name and bio');
+  const selfAdminEdit = await request(`/api/admin/users/${moderatorId}/profile-text`, moderatorToken, {
+    method: 'PATCH', body: JSON.stringify({ name: 'Self Edit', bio: '' }),
+  });
+  assert(selfAdminEdit.status === 400, 'Moderator was allowed to edit their own profile text through moderation');
   const discovery = await request('/api/discover?maxDistance=500', viewerToken);
   assert(discovery.status === 200 && discovery.data.some((u) => u.id === targetId), 'Visible account was not returned by Discover');
   const search = await request('/api/search?q=Visibility&distance=500', viewerToken);
@@ -117,6 +138,7 @@ function assert(condition, message) {
 }).finally(async () => {
   if (server) server.kill('SIGTERM');
   if (targetId) await db.run('DELETE FROM users WHERE id = ?', [targetId]).catch(() => {});
+  if (moderatorId) await db.run('DELETE FROM users WHERE id = ?', [moderatorId]).catch(() => {});
   if (viewerId) await db.run('DELETE FROM users WHERE id = ?', [viewerId]).catch(() => {});
   await db.close().catch(() => {});
 });
