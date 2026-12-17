@@ -27,7 +27,7 @@ async function request(path, token, options = {}) {
   const text = await response.text();
   let data;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  return { status: response.status, data };
+  return { status: response.status, contentType: response.headers.get('content-type'), data };
 }
 
 function assert(condition, message) {
@@ -59,7 +59,7 @@ function assert(condition, message) {
   moderatorId = moderator.lastInsertRowid;
 
   const authToken = (id) => jwt.sign({ id, sv: 1 }, secret, { expiresIn: '5m' });
-  const env = { ...process.env, PORT: String(port), JWT_SECRET: secret, NODE_ENV: 'development', STORAGE_DRIVER: 'local', UPLOADS_DIR: process.env.UPLOADS_DIR || '/tmp/krave-visibility-test-uploads', SEED_ON_EMPTY: 'false', ADMIN_EMAILS: moderatorEmail };
+  const env = { ...process.env, PORT: String(port), JWT_SECRET: secret, NODE_ENV: 'development', STORAGE_DRIVER: 'local', DATA_DIR: process.env.DATA_DIR || '/tmp/krave-visibility-test-data', UPLOADS_DIR: process.env.UPLOADS_DIR || '/tmp/krave-visibility-test-uploads', SEED_ON_EMPTY: 'false', ADMIN_EMAILS: moderatorEmail };
   server = spawn(process.execPath, ['index.js'], { cwd: __dirname + '/..', env, stdio: 'ignore' });
   for (let i = 0; i < 60; i += 1) {
     try { if ((await fetch(`${base}/api/health`)).ok) break; } catch {}
@@ -109,6 +109,20 @@ function assert(condition, message) {
   const nearbyAgain = await request('/api/nearby?distance=50', viewerToken);
   assert(nearbyAgain.status === 200 && nearbyAgain.data.some((u) => u.id === targetId), 'Account did not reappear in Nearby');
 
+  const testImage = 'data:image/jpeg;base64,/9j/2Q==';
+  const privateOne = await request('/api/me/private-photos', targetToken, { method: 'POST', body: JSON.stringify({ dataUrl: testImage }) });
+  assert(privateOne.status === 200 && privateOne.data.private_photos?.length === 1, 'Member could not upload the first private photo');
+  const privateTwo = await request('/api/me/private-photos', targetToken, { method: 'POST', body: JSON.stringify({ dataUrl: testImage }) });
+  assert(privateTwo.status === 200 && privateTwo.data.private_photos?.length === 2, 'Member could not upload a second private photo');
+  const privateThree = await request('/api/me/private-photos', targetToken, { method: 'POST', body: JSON.stringify({ dataUrl: testImage }) });
+  assert(privateThree.status === 400, 'Member could upload more than two private photos');
+  const privatePhotoUrl = privateOne.data.private_photos[0].url;
+  const privateBeforeMatch = await request(privatePhotoUrl, viewerToken);
+  assert(privateBeforeMatch.status === 404, 'Non-match could access a private photo');
+  const discoveryPrivate = await request('/api/discover?maxDistance=500', viewerToken);
+  const targetInDiscovery = discoveryPrivate.data.find((u) => u.id === targetId);
+  assert(targetInDiscovery && !targetInDiscovery.private_photos, 'Private photos were exposed in discovery before matching');
+
   for (let i = 1; i <= 3; i += 1) {
     const sent = await request(`/api/messages/${targetId}`, viewerToken, { method: 'POST', body: JSON.stringify({ text: `Free intro ${i}` }) });
     assert(sent.status === 200 && sent.data.is_unmatched === 1 && sent.data.unmatched_messages.remaining === 3 - i, `Free unmatched message ${i} was not accepted or quota is wrong`);
@@ -124,6 +138,23 @@ function assert(condition, message) {
   await db.run("INSERT INTO likes (from_user, to_user, type) VALUES (?, ?, 'like')", [targetId, viewerId]);
   const matchedSend = await request(`/api/messages/${targetId}`, viewerToken, { method: 'POST', body: JSON.stringify({ text: 'Matched messages are unlimited' }) });
   assert(matchedSend.status === 200 && matchedSend.data.is_match && matchedSend.data.is_unmatched === 0, 'Matched message did not bypass the unmatched-message cap');
+  const matchedProfile = await request(`/api/users/${targetId}`, viewerToken);
+  assert(matchedProfile.status === 200 && matchedProfile.data.private_photos?.length === 2, 'A mutual match could not see private photos on the profile');
+  const matchedPrivatePhoto = await request(privatePhotoUrl, viewerToken);
+  assert(matchedPrivatePhoto.status === 200 && matchedPrivatePhoto.contentType === 'image/jpeg', 'Mutual match could not retrieve a private image');
+  const moderatorPrivatePhoto = await request(privatePhotoUrl, moderatorToken);
+  assert(moderatorPrivatePhoto.status === 404, 'A non-match could access a private image');
+  await db.run("DELETE FROM likes WHERE from_user = ? AND to_user = ? AND type = 'like'", [targetId, viewerId]);
+  const afterUnmatch = await request(privatePhotoUrl, viewerToken);
+  assert(afterUnmatch.status === 404, 'Private photo access remained after the mutual match ended');
+  await db.run("INSERT INTO likes (from_user, to_user, type) VALUES (?, ?, 'like')", [targetId, viewerId]);
+
+  const imageMessage = await request(`/api/messages/${targetId}/image`, viewerToken, { method: 'POST', body: JSON.stringify({ dataUrl: testImage, text: 'Private chat image' }) });
+  assert(imageMessage.status === 200 && imageMessage.data.image_url, 'Member could not send an image message');
+  const recipientImage = await request(imageMessage.data.image_url, targetToken);
+  assert(recipientImage.status === 200 && recipientImage.contentType === 'image/jpeg', 'Conversation recipient could not access the sent image');
+  const strangerImage = await request(imageMessage.data.image_url, moderatorToken);
+  assert(strangerImage.status === 404, 'A non-participant could access a chat image');
 
   const deleteResult = await request('/api/me', targetToken, { method: 'DELETE' });
   assert(deleteResult.status === 200 && deleteResult.data.ok, 'Self-service account deletion endpoint failed');

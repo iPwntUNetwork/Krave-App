@@ -68,6 +68,15 @@ CREATE TABLE IF NOT EXISTS photos (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_photos_user ON photos(user_id, position);
+CREATE TABLE IF NOT EXISTS private_photos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  storage_key TEXT NOT NULL,
+  slot INTEGER NOT NULL CHECK(slot IN (0, 1)),
+  created_at TEXT DEFAULT (datetime('now')),
+  UNIQUE(user_id, slot)
+);
+CREATE INDEX IF NOT EXISTS idx_private_photos_user ON private_photos(user_id, created_at);
 CREATE TABLE IF NOT EXISTS likes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -83,7 +92,8 @@ CREATE TABLE IF NOT EXISTS messages (
   text TEXT NOT NULL,
   created_at TEXT DEFAULT (datetime('now')),
   read INTEGER DEFAULT 0,
-  is_unmatched INTEGER NOT NULL DEFAULT 0
+  is_unmatched INTEGER NOT NULL DEFAULT 0,
+  image_key TEXT
 );
 CREATE TABLE IF NOT EXISTS blocks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -191,6 +201,7 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL');
   const messageCols = db.prepare('PRAGMA table_info(messages)').all().map((c) => c.name);
   if (!messageCols.includes('is_unmatched')) db.exec('ALTER TABLE messages ADD COLUMN is_unmatched INTEGER NOT NULL DEFAULT 0');
+  if (!messageCols.includes('image_key')) db.exec('ALTER TABLE messages ADD COLUMN image_key TEXT');
   db.exec('CREATE INDEX IF NOT EXISTS idx_messages_unmatched_sender_created ON messages(sender_id, created_at) WHERE is_unmatched = 1');
   const rcols = db.prepare('PRAGMA table_info(reports)').all().map((c) => c.name);
   if (!rcols.includes('resolved')) db.exec('ALTER TABLE reports ADD COLUMN resolved INTEGER DEFAULT 0');
@@ -302,6 +313,15 @@ CREATE TABLE IF NOT EXISTS photos (
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_photos_user ON photos(user_id, position);
+CREATE TABLE IF NOT EXISTS private_photos (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  storage_key TEXT NOT NULL,
+  slot INTEGER NOT NULL CHECK(slot IN (0, 1)),
+  created_at TIMESTAMPTZ DEFAULT now(),
+  UNIQUE(user_id, slot)
+);
+CREATE INDEX IF NOT EXISTS idx_private_photos_user ON private_photos(user_id, created_at);
 CREATE TABLE IF NOT EXISTS likes (
   id SERIAL PRIMARY KEY,
   from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -317,7 +337,8 @@ CREATE TABLE IF NOT EXISTS messages (
   text TEXT NOT NULL,
   created_at TIMESTAMPTZ DEFAULT now(),
   read INTEGER DEFAULT 0,
-  is_unmatched INTEGER NOT NULL DEFAULT 0
+  is_unmatched INTEGER NOT NULL DEFAULT 0,
+  image_key TEXT
 );
 CREATE TABLE IF NOT EXISTS blocks (
   id SERIAL PRIMARY KEY,
@@ -405,6 +426,7 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_hidden_from_discover INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS is_unmatched INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS image_key TEXT;
 CREATE INDEX IF NOT EXISTS idx_messages_unmatched_sender_created ON messages(sender_id, created_at) WHERE is_unmatched = 1;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS legal_accepted_at TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin INTEGER DEFAULT 0;

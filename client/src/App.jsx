@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { io } from 'socket.io-client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
-import { api, getPreviewAuthFallback, getRuntimeConfig, getToken, setToken } from './api';
+import { api, getPreviewAuthFallback, getProtectedMediaUrl, getRuntimeConfig, getToken, setToken } from './api';
 import AdminPanel from './AdminPanel';
 import './passkey.css';
+import './private-media.css';
 
 const AU_SUBURBS = [
   'Melbourne CBD', 'Fitzroy', 'St Kilda', 'Brunswick', 'Richmond', 'South Yarra',
@@ -14,6 +15,19 @@ const AU_SUBURBS = [
   'Canberra CBD', 'Braddon', 'Hobart', 'Sandy Bay', 'Darwin', 'Nightcliff',
 ];
 
+
+function ProtectedImage({ src, ...props }) {
+  const [resolvedSrc, setResolvedSrc] = useState(src);
+  useEffect(() => {
+    let active = true;
+    setResolvedSrc(src);
+    if (typeof src === 'string' && (src.startsWith('/api/private-photos/') || src.startsWith('/api/message-images/'))) {
+      getProtectedMediaUrl(src).then((url) => { if (active) setResolvedSrc(url); });
+    }
+    return () => { active = false; };
+  }, [src]);
+  return <img src={resolvedSrc} {...props} />;
+}
 
 function Avatar({ user, size = 48, className = '' }) {
   const initials = (user?.name || '?')
@@ -50,7 +64,7 @@ function fmtTime(iso) {
 }
 
 // Photo carousel with tap-left/tap-right navigation and progress dots
-function PhotoCarousel({ photos, name, className = '', onTap }) {
+function PhotoCarousel({ photos, name, className = '', onTap, privateStartIndex = -1 }) {
   const [idx, setIdx] = useState(0);
   const list = photos && photos.length ? photos : [];
   if (!list.length) {
@@ -70,7 +84,8 @@ function PhotoCarousel({ photos, name, className = '', onTap }) {
   };
   return (
     <div className={`carousel ${className}`} onPointerDown={onDown}>
-      <img src={list[idx]} alt={`${name} photo ${idx + 1}`} draggable={false} />
+      <ProtectedImage src={list[idx]} alt={`${name} photo ${idx + 1}`} draggable={false} />
+      {privateStartIndex >= 0 && idx >= privateStartIndex && <span className="private-photo-badge">🔒 Private photo</span>}
       {list.length > 1 && (
         <>
           <div className="carousel-dots">
@@ -118,7 +133,7 @@ function timeLeft(iso) {
 }
 
 // ---------------- Legal ----------------
-const LEGAL_VERSION = '2026-12-13';
+const LEGAL_VERSION = '2026-12-13.1';
 const LEGAL = {
   terms: {
     title: 'Terms of Service',
@@ -126,7 +141,7 @@ const LEGAL = {
       { heading: '1. Who can use KRAVE', text: 'KRAVE is for people aged 18 and over. By creating an account, you confirm that you are at least 18. Age is self-declared; KRAVE does not currently verify identity or date of birth. Do not create an account if you are under 18.' },
       { heading: '2. Your account', text: 'Give accurate information, keep your login details secure, and use one account for yourself. You are responsible for activity through your account. Tell us promptly through the in-app support page if you believe someone has accessed it without permission.' },
       { heading: '3. Respectful and lawful use', text: 'Do not harass, threaten, stalk, discriminate against, impersonate, defraud, spam, exploit, or endanger anyone. Do not use KRAVE for unlawful activity, to share another person’s private information, or to bypass a block or suspension. Do not upload illegal, intimate, exploitative, hateful, or otherwise harmful content.' },
-      { heading: '4. Photos and other content', text: 'Only upload content you own or have permission to share, and do not post another person’s image without their consent. You keep ownership of your content. You give KRAVE App permission to host, resize, display, and deliver it only as needed to operate KRAVE and its safety features. Profile images are publicly retrievable by their image URL. You can remove photos from your profile; cached copies may take time to expire.' },
+      { heading: '4. Photos and other content', text: 'Only upload content you own or have permission to share, and do not post another person’s image without their consent. You keep ownership of your content. You give KRAVE App permission to host, resize, display, and deliver it only as needed to operate KRAVE and its safety features. Public profile images may be retrieved by anyone with their image URL. Private photos are intended only for your mutual matches, and images sent in chat are intended only for the conversation participants; do not treat either feature as protection against screenshots or saving by an authorized viewer. You can remove your photos; public image caches may take time to expire.' },
       { heading: '5. Safety and moderation', text: 'Use block and report tools when needed. Meet people offline at your own discretion; consider meeting in a public place, telling someone you trust, and arranging your own transport. KRAVE may review reports, remove content, restrict features, temporarily suspend (“jail”), or permanently ban accounts when reasonably needed to protect users or enforce these Terms. You may contact support to question an action.' },
       { heading: '6. Service availability and liability', text: 'KRAVE is provided on an “as available” basis. We work to keep it operating but cannot promise uninterrupted or error-free service, that you will meet anyone, or that another user’s profile is accurate. To the extent permitted by law, KRAVE App is not responsible for user conduct or in-person interactions. Nothing in these Terms excludes rights that cannot legally be excluded.' },
       { heading: '7. Changes and contact', text: 'We may update the service or these Terms. If a material change affects your use, we will take reasonable steps to notify you in the app. Continued use after an updated version takes effect means you accept it. For questions or privacy requests, use the Contact & Privacy Requests page at /support.' },
@@ -139,7 +154,7 @@ const LEGAL = {
       { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. We also keep notification preferences, reports, blocks, support requests, account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys. Do not put sensitive information in your profile or support message.' },
       { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching and chat, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
 
-      { heading: '4. Photos and visibility', text: 'Profile content is visible to other KRAVE members as needed for the service. Profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve that image. Deleting a photo removes its stored object, but browser/CDN caches can take up to about an hour to expire.' },
+      { heading: '4. Photos and visibility', text: 'Public profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve those public images. Private photos and chat attachments are stored in a separate non-public object-storage bucket and delivered through KRAVE’s authenticated endpoints: private photos are available to the owner and current mutual matches, while a chat image is available only to the conversation participants and is blocked if either participant blocks the other. Removing private content deletes its stored object; public profile-photo caches may take up to about an hour to expire. An authorized viewer may still capture or save an image.' },
       { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, Resend for account-verification, password-reset, and optional notification emails, and browser push services (such as the provider for your browser/device) when you opt in. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
       { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. You can change in-app, push, and email notification preferences there; push can be disabled per device, and push services may also need to be disabled in your device/browser settings. Account deletion removes the account and associated profile, photos, likes, messages, notification preferences, push subscriptions, and notification logs from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
 
@@ -1239,7 +1254,9 @@ function SearchScreen({ me, onOpenProfile }) {
 // ---------------- Public profile sheet (opened from search) ----------------
 function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatchedMessagesRemaining = 0 }) {
   const [idx, setIdx] = useState(0);
-  const photos = user.photos && user.photos.length ? user.photos : [];
+  const publicPhotos = user.photos && user.photos.length ? user.photos : [];
+  const privatePhotos = (user.private_photos || []).map((photo) => photo.url).filter(Boolean);
+  const photos = [...publicPhotos, ...privatePhotos];
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="profile-sheet" onClick={(e) => e.stopPropagation()}>
@@ -1247,7 +1264,7 @@ function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatche
 
         <div className="sheet-photo">
           {photos.length ? (
-            <PhotoCarousel photos={photos} name={user.name} />
+            <PhotoCarousel photos={photos} name={user.name} privateStartIndex={privatePhotos.length ? publicPhotos.length : -1} />
           ) : (
             <div className="carousel carousel-empty"><div className="carousel-initial">{user.name[0]}</div></div>
           )}
@@ -1462,8 +1479,15 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
   const [safety, setSafety] = useState(false);
+  const [imageBusy, setImageBusy] = useState(false);
+  const [imageStorageEnabled, setImageStorageEnabled] = useState(false);
+  const imageInputRef = useRef(null);
   const bottomRef = useRef(null);
   const typingTimeout = useRef(null);
+
+  useEffect(() => {
+    getRuntimeConfig().then((config) => setImageStorageEnabled(config.privateMediaEnabled === true));
+  }, []);
 
   useEffect(() => {
     api.conversation(userId).then((conversation) => {
@@ -1527,6 +1551,24 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
     socket.emit('typing', { toUserId: userId, isTyping: false });
   };
 
+  const sendImage = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file || !canSend || imageBusy || !imageStorageEnabled) return;
+    setImageBusy(true);
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      const sent = await api.sendImageMessage(userId, dataUrl, text.trim());
+      setText('');
+      setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent] }));
+      updateQuota(sent.unmatched_messages);
+    } catch (err) {
+      if (err.data?.unmatched_messages) updateQuota(err.data.unmatched_messages);
+      alert(err.message);
+    }
+    setImageBusy(false);
+  };
+
   const onChange = (e) => {
     setText(e.target.value);
     if (canSend) socket?.emit('typing', { toUserId: userId, isTyping: true });
@@ -1563,7 +1605,8 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
         {data.messages.map((m) => (
           <div key={m.id} className={`bubble-row ${m.sender_id === userId ? 'other' : 'mine'}`}>
             <div className="bubble">
-              <div>{m.text}</div>
+              {m.image_url && <ProtectedImage className="chat-image" src={m.image_url} alt="Image sent in chat" loading="lazy" />}
+              {m.text && <div className="bubble-caption">{m.text}</div>}
               <div className="bubble-time">{fmtTime(m.created_at)}</div>
             </div>
           </div>
@@ -1579,14 +1622,16 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
         </div>
       )}
       <div className="chat-input">
+        <input ref={imageInputRef} className="hidden-input" type="file" accept="image/*" onChange={sendImage} />
+        <button type="button" className="chat-attach" onClick={() => imageInputRef.current?.click()} disabled={!canSend || imageBusy || !imageStorageEnabled} aria-label="Attach an image" title={imageStorageEnabled ? 'Attach an image' : 'Private image storage is not configured'}>{imageBusy ? '…' : '＋'}</button>
         <input
           value={text}
           onChange={onChange}
           onKeyDown={(e) => e.key === 'Enter' && send()}
           placeholder={canSend ? 'Type a message…' : 'Match to continue chatting'}
-          disabled={!canSend}
+          disabled={!canSend || imageBusy}
         />
-        <button className="btn-primary" onClick={send} disabled={!canSend}>Send</button>
+        <button className="btn-primary" onClick={send} disabled={!canSend || imageBusy}>Send</button>
       </div>
     </div>
   );
@@ -1710,13 +1755,19 @@ function NotificationSettings({ onPreferencesChange }) {
 function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange }) {
   const [legal, setLegal] = useState(null);
   const [maxPhotos, setMaxPhotos] = useState(6);
+  const [privateMediaEnabled, setPrivateMediaEnabled] = useState(false);
+  const [privatePhotos, setPrivatePhotos] = useState(me.private_photos || []);
+  const [privatePhotoBusy, setPrivatePhotoBusy] = useState(false);
+  const [privatePhotoError, setPrivatePhotoError] = useState('');
+  const privatePhotoRef = useRef(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   useEffect(() => {
-    getRuntimeConfig().then((c) => { if (Number(c.maxPhotos) > 0) setMaxPhotos(Number(c.maxPhotos)); });
+    getRuntimeConfig().then((c) => { if (Number(c.maxPhotos) > 0) setMaxPhotos(Number(c.maxPhotos)); setPrivateMediaEnabled(c.privateMediaEnabled === true); });
   }, []);
   useEffect(() => {
+    api.privatePhotos().then((data) => setPrivatePhotos(data.private_photos || [])).catch(() => {});
     api.adminReports().then(() => setIsAdmin(true)).catch(() => setIsAdmin(false));
   }, []);
   const deleteAccount = async () => {
@@ -1825,6 +1876,35 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
     setPhotoBusy(false);
   };
 
+  const uploadPrivatePhoto = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    setPrivatePhotoBusy(true);
+    setPrivatePhotoError('');
+    try {
+      const dataUrl = await fileToDataUrl(file);
+      const result = await api.uploadPrivatePhoto(dataUrl);
+      setPrivatePhotos(result.private_photos || []);
+    } catch (err) {
+      setPrivatePhotoError(err.message);
+    }
+    setPrivatePhotoBusy(false);
+  };
+
+  const removePrivatePhoto = async (photo) => {
+    if (!window.confirm('Remove this private photo? Matches will no longer be able to open it.')) return;
+    setPrivatePhotoBusy(true);
+    setPrivatePhotoError('');
+    try {
+      const result = await api.deletePrivatePhoto(photo.id);
+      setPrivatePhotos(result.private_photos || []);
+    } catch (err) {
+      setPrivatePhotoError(err.message);
+    }
+    setPrivatePhotoBusy(false);
+  };
+
   const makeMain = async (url) => {
     const rest = (me.photos || []).filter((u) => u !== url);
     setPhotoBusy(true);
@@ -1930,6 +2010,27 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
         </div>
       </div>
       <input ref={fileRef} type="file" accept="image/*" className="hidden-input" onChange={pickPhoto} />
+      <section className="private-gallery">
+        <div className="gallery-head"><span>Private photos <small>🔒</small></span><span className="gallery-count">{privatePhotos.length}/2</span></div>
+        <p className="auth-note">Only your mutual matches can view these. They never appear in Discover or Search.</p>
+        {privateMediaEnabled ? (
+          <div className="private-gallery-grid">
+            {privatePhotos.map((photo) => (
+              <div className="private-gallery-item" key={photo.id}>
+                <ProtectedImage src={photo.url} alt="Your private photo" />
+                <button type="button" className="gallery-remove" onClick={() => removePrivatePhoto(photo)} aria-label="Remove private photo" disabled={privatePhotoBusy}>✕</button>
+              </div>
+            ))}
+            {privatePhotos.length < 2 && (
+              <button type="button" className="gallery-add" onClick={() => privatePhotoRef.current?.click()} disabled={privatePhotoBusy}>
+                {privatePhotoBusy ? '…' : '+'}<span>{privatePhotoBusy ? 'Uploading' : 'Add private photo'}</span>
+              </button>
+            )}
+          </div>
+        ) : <p className="auth-note">Private image storage is not configured on the server yet.</p>}
+        {privatePhotoError && <div className="error">{privatePhotoError}</div>}
+      </section>
+      <input ref={privatePhotoRef} type="file" accept="image/*" className="hidden-input" onChange={uploadPrivatePhoto} />
       <NotificationSettings onPreferencesChange={onNotificationPreferencesChange} />
       <section className="passkey-settings">
         <div className="gallery-head"><span>Passkeys</span><span className="gallery-count">{passkeys.length}/10</span></div>

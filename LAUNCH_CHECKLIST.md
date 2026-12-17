@@ -27,7 +27,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 
 - [x] **Public landing page:** Logged-out visitors see the KRAVE pitch, app overview and install guidance; share metadata is present.
 - [~] **Domain and sharing:** Caddy and `APP_URL` are configured for `kraveapp.date`. **Operator check:** point Cloudflare DNS to the VPS and verify HTTPS/Full (strict); configure `images.kraveapp.date` as the R2 bucket custom domain.
-- [~] **R2 storage/CDN:** Code uploads/deletes photos in R2 and returns public custom-domain URLs; static hashed assets have long-lived cache headers. **Operator check:** create the bucket/token/custom domain, set R2 variables, and test live upload, CDN delivery, deletion/cache expiry, and content/cache headers.
+- [~] **R2 storage/CDN:** Public profile photos use the custom-domain bucket; private photos and chat attachments use a separate non-public bucket and authenticated endpoints. **Operator check:** create both buckets, keep the private bucket non-public and without a custom domain, scope credentials to both, set R2 variables, and test upload, match-only access, participant-only message-image access, deletion, and cache headers.
 - [~] **PWA & notifications:** 192/512 icons, Apple touch icon, manifest, service worker and iOS metadata are present. In-app, browser-push, and opt-in email channels for message/match/admin-report alerts are implemented. **Operator check:** configure stable VAPID keys, test email settings, then install and exercise push on real Android and iOS devices.
 - [~] **Self-hosted deployment:** Docker image bundles PostgreSQL; Compose runs the app with persistent `/data` and Caddy; the app port is not publicly exposed. **Operator action:** provision and deploy to a Linux VPS, then run production smoke checks. No VPS/DNS/live deployment has been completed here.
 - [~] **Monitoring:** Compose health-checks the app and `/api/health` reports database/storage; Caddy access logs and app warnings/errors go to container logs. **Operator action:** set up an external uptime alert for `https://kraveapp.date/api/health` after DNS/TLS deployment.
@@ -49,12 +49,13 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 - [ ] Confirm an admin account via `ADMIN_EMAILS` and exercise report review/photo removal.
 - [ ] Provision a Linux VPS; point `kraveapp.date` DNS to it and allow TCP 80/443.
 - [ ] Back up the current PostgreSQL database and `/data` before first R2-enabled startup (legacy image URLs migrate automatically).
-- [ ] Create the R2 profile-image bucket, scope an API token to it, and attach `images.kraveapp.date` as its custom domain.
+- [ ] Create the public R2 profile-image bucket and attach `images.kraveapp.date` as its custom domain; create a separate non-public R2 bucket for private photos/chat images, attach no domain to it, and scope the server token to both buckets.
 - [ ] Copy `.env.example` to `.env`; set unique strong `JWT_SECRET` and `POSTGRES_PASSWORD`, `SEED_ON_EMPTY=false`, `APP_URL=https://kraveapp.date`, `ADMIN_EMAILS`, `RESEND_API_KEY`, verified `EMAIL_FROM`, `STORAGE_DRIVER=r2`, and all R2 variables.
 - [ ] Assign an operator to monitor the admin support inbox and manually respond to privacy/support requests.
 - [ ] Deploy with `docker compose up -d --build`; confirm app, bundled PostgreSQL and Caddy are healthy and `/api/health` reports PostgreSQL.
 - [ ] Configure an external uptime monitor for `https://kraveapp.date/api/health`; verify alerts and VPS log retention/rotation.
 - [ ] Verify signup/age/legal gates, reset email, report moderation, match/chat, account deletion, and PWA install on real devices.
+- [ ] Test private-photo upload/removal, confirm only mutual matches can load them (including after unmatching or blocking), and verify image messages render only for their two participants; confirm neither private bucket nor cached endpoint responses are public.
 - [ ] Test passkey registration, passwordless login, password login fallback, passkey removal, and email-verification denial on supported HTTPS browsers/devices; confirm configured `APP_URL`/WebAuthn RP host and origins match the public site.
 - [ ] Schedule off-server backups and perform a restore test.
 

@@ -35,7 +35,7 @@ const GOOGLE_AUTH_ENABLED = process.env.GOOGLE_AUTH_ENABLED === 'true';
 const googleClient = GOOGLE_AUTH_ENABLED && GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 // Rolling 24-hour swipe allowance.
 const SWIPE_LIMIT = Math.max(1, parseInt(process.env.SWIPE_LIMIT || '25', 10) || 25);
-const LEGAL_VERSION = '2026-12-13';
+const LEGAL_VERSION = '2026-12-13.1';
 const BCRYPT_ROUNDS = 12;
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
@@ -256,6 +256,7 @@ async function auth(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Not logged in' });
   try {
     req.user = jwt.verify(token, JWT_SECRET);
+    res.setHeader('Cache-Control', 'private, no-store, max-age=0');
     const me = await db.get('SELECT id, age, email_verified_at, is_banned, ban_until, session_version FROM users WHERE id = ?', [req.user.id]).catch(() => null);
     if (!me) return res.status(401).json({ error: 'Account not found' });
     if (!me.email_verified_at) return res.status(403).json({ error: 'Please verify your email address before using KRAVE', code: 'EMAIL_NOT_VERIFIED' });
@@ -361,6 +362,14 @@ async function publicUser(u, opts = {}) {
     : (photos.length ? photos : (avatar ? [avatar] : []));
   const lastActiveMs = u.last_active ? new Date(isoTime(u.last_active)).getTime() : 0;
   const isSelf = opts.self === true;
+  let canSeePrivatePhotos = isSelf;
+  if (!isSelf && opts.isMatch === true && Number.isInteger(Number(opts.viewerId)) && Number(opts.viewerId) !== Number(u.id)) {
+    const viewerId = Number(opts.viewerId);
+    canSeePrivatePhotos = !(await blockedIds(viewerId)).has(Number(u.id)) && await isMatch(viewerId, Number(u.id));
+  }
+  const privatePhotos = canSeePrivatePhotos
+    ? await db.all('SELECT id, created_at FROM private_photos WHERE user_id = ? ORDER BY created_at ASC, id ASC', [u.id])
+    : [];
   const showPresence = isSelf || opts.isMatch === true;
   const out = {
     id: u.id,
@@ -376,6 +385,9 @@ async function publicUser(u, opts = {}) {
   };
   // Presence and the viewer's own "show me" preference are not public data.
   if (showPresence) out.last_active = isoTime(u.last_active);
+  if (canSeePrivatePhotos) {
+    out.private_photos = privatePhotos.map((photo) => ({ id: photo.id, url: `/api/private-photos/${photo.id}`, created_at: isoTime(photo.created_at) }));
+  }
   if (isSelf) {
     out.show_me = u.show_me || 'everyone';
     out.is_hidden_from_discover = Boolean(u.is_hidden_from_discover);
@@ -1047,9 +1059,13 @@ app.delete('/api/me', auth, ah(async (req, res) => {
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
   const photos = await db.all('SELECT url FROM photos WHERE user_id = ?', [me.id]).catch(() => []);
+  const privatePhotos = await db.all('SELECT storage_key FROM private_photos WHERE user_id = ?', [me.id]).catch(() => []);
+  const messageImages = await db.all('SELECT DISTINCT image_key FROM messages WHERE (sender_id = ? OR receiver_id = ?) AND image_key IS NOT NULL', [me.id, me.id]).catch(() => []);
   const photoUrls = new Set(photos.map((photo) => photo.url).filter(Boolean));
   for (const url of photoUrls) await storage.deletePhoto(url);
   if (me.avatar_url && !photoUrls.has(me.avatar_url)) await storage.deletePhoto(me.avatar_url);
+  for (const row of privatePhotos) await storage.deletePrivateMedia(row.storage_key);
+  for (const row of messageImages) await storage.deletePrivateMedia(row.image_key);
   await db.run('DELETE FROM users WHERE id = ?', [me.id]);
   res.json({ ok: true });
 }));
@@ -1291,7 +1307,7 @@ app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
   // only outside production and is enabled in the frontend from this flag.
-  res.json({ previewAuthFallback: !IS_PROD, demoEnabled: DEMO_AUTH_ENABLED, maxPhotos: MAX_PHOTOS, googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '' });
+  res.json({ previewAuthFallback: !IS_PROD, demoEnabled: DEMO_AUTH_ENABLED, maxPhotos: MAX_PHOTOS, privateMediaEnabled: storage.privateMediaEnabled(), googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '' });
 });
 
 app.get('/api/health', ah(async (req, res) => {
@@ -1397,7 +1413,7 @@ app.get('/api/users/:id', auth, ah(async (req, res) => {
   if (!self && !(await isMatch(req.user.id, id))) return res.status(404).json({ error: 'User not found' });
   const blocked = await blockedIds(req.user.id);
   if (blocked.has(id)) return res.status(404).json({ error: 'User not found' });
-  res.json(await publicUser(u, { self, isMatch: !self }));
+  res.json(await publicUser(u, { self, isMatch: !self, viewerId: req.user.id }));
 }));
 
 // ---------- location lookup (free-text city + GPS) ----------
@@ -1491,7 +1507,7 @@ app.get('/api/nearby', auth, ah(async (req, res) => {
     const distance = Math.round(haversineKm(me.lat, me.lng, user.lat, user.lng) * 10) / 10;
     if (distance > maxDistance) continue;
     const isMatched = matchedIds.has(user.id);
-    nearby.push({ ...(await publicUser(user, { isMatch: isMatched })), distance_km: distance, my_action: actions.get(user.id) || null, is_match: isMatched });
+    nearby.push({ ...(await publicUser(user, { isMatch: isMatched, viewerId: me.id })), distance_km: distance, my_action: actions.get(user.id) || null, is_match: isMatched });
   }
   nearby.sort((a, b) => a.distance_km - b.distance_km || a.name.localeCompare(b.name));
   res.json(nearby.slice(0, 100));
@@ -1527,27 +1543,41 @@ async function withUnmatchedSendLock(userId, action) {
   }
 }
 
-async function sendConversationMessage(senderId, receiverId, text) {
+function publicMessage(message) {
+  if (!message) return null;
+  const { image_key: imageKey, ...publicFields } = message;
+  return { ...publicFields, image_url: imageKey ? `/api/message-images/${message.id}` : null };
+}
+
+async function checkConversationSend(senderId, receiverId) {
   if (!Number.isInteger(receiverId) || receiverId < 1) return { status: 404, error: 'Profile not available' };
+  const target = await db.get('SELECT * FROM users WHERE id = ?', [receiverId]);
+  if (!target) return { status: 404, error: 'Profile not available' };
+  if (senderId === receiverId) return { status: 400, error: 'You cannot message yourself' };
+  if ((await blockedIds(senderId)).has(receiverId)) return { status: 403, error: 'You cannot message this person' };
+  const matched = await isMatch(senderId, receiverId);
+  const priorMessage = await db.get(
+    'SELECT id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) LIMIT 1',
+    [senderId, receiverId, receiverId, senderId]
+  );
+  if (target.is_hidden_from_discover && !matched && !priorMessage) return { status: 404, error: 'Profile not available' };
+  const quota = await unmatchedMessageQuota(senderId);
+  if (!matched && quota.remaining <= 0) {
+    return { status: 429, code: 'UNMATCHED_MESSAGE_LIMIT', error: 'Your 3 free messages for the last 24 hours are used. Match with this person to keep chatting.', quota };
+  }
+  return { target, matched, quota };
+}
+
+async function sendConversationMessage(senderId, receiverId, text, imageKey = null) {
+  if ((!String(text || '').trim() && !imageKey) || (imageKey && !String(imageKey).startsWith('message-images/'))) return { status: 400, error: 'Message needs text or an image' };
   return withUnmatchedSendLock(senderId, async () => {
-    const target = await db.get('SELECT * FROM users WHERE id = ?', [receiverId]);
-    if (!target) return { status: 404, error: 'Profile not available' };
-    if (senderId === receiverId) return { status: 400, error: 'You cannot message yourself' };
-    if ((await blockedIds(senderId)).has(receiverId)) return { status: 403, error: 'You cannot message this person' };
-    const matched = await isMatch(senderId, receiverId);
-    const priorMessage = await db.get(
-      'SELECT id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) LIMIT 1',
-      [senderId, receiverId, receiverId, senderId]
-    );
-    if (target.is_hidden_from_discover && !matched && !priorMessage) return { status: 404, error: 'Profile not available' };
-    const quota = await unmatchedMessageQuota(senderId);
-    if (!matched && quota.remaining <= 0) {
-      return { status: 429, code: 'UNMATCHED_MESSAGE_LIMIT', error: 'Your 3 free messages for the last 24 hours are used. Match with this person to keep chatting.', quota };
-    }
+    const check = await checkConversationSend(senderId, receiverId);
+    if (check.status) return check;
+    const { matched, quota } = check;
     const isUnmatched = matched ? 0 : 1;
     const info = await db.run(
-      'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched) VALUES (?, ?, ?, ?)',
-      [senderId, receiverId, text, isUnmatched]
+      'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, ?, ?)',
+      [senderId, receiverId, String(text || '').trim(), isUnmatched, imageKey]
     );
     const message = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
     return { message, matched, quota: await unmatchedMessageQuota(senderId) };
@@ -1618,10 +1648,10 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   }
   if (matched) {
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
-    io.to(`user:${target.id}`).emit('match:new', await publicUser(me, { isMatch: true }));
+    io.to(`user:${target.id}`).emit('match:new', await publicUser(me, { isMatch: true, viewerId: target.id }));
     void deliverUserNotification(target.id, 'match', { type: 'match', title: 'It’s a match!', body: 'You have a new match on KRAVE.', url: '/?tab=matches' });
   }
-  res.json({ matched, match: matched ? await publicUser(target, { isMatch: true }) : null, swipes: await swipeQuota(req.user.id) });
+  res.json({ matched, match: matched ? await publicUser(target, { isMatch: true, viewerId: req.user.id }) : null, swipes: await swipeQuota(req.user.id) });
 }));
 
 // ---------- matches ----------
@@ -1659,11 +1689,11 @@ app.get('/api/matches', auth, ah(async (req, res) => {
       [u.id, req.user.id]
     );
     out.push({
-      ...(await publicUser(u, { isMatch: Boolean(Number(u.is_match)) })),
+      ...(await publicUser(u, { isMatch: Boolean(Number(u.is_match)), viewerId: req.user.id })),
       is_match: Boolean(Number(u.is_match)),
       my_action: myActions.get(u.id) || null,
       last_message: last
-        ? { text: last.text, created_at: isoTime(last.created_at), from_me: last.sender_id === req.user.id }
+        ? { text: last.text || (last.image_key ? '📷 Image' : ''), created_at: isoTime(last.created_at), from_me: last.sender_id === req.user.id }
         : null,
       unread: Number(unread.c),
     });
@@ -1692,11 +1722,30 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
     [req.user.id, otherId, otherId, req.user.id]
   );
   res.json({
-    user: await publicUser(other, { isMatch: matched }),
+    user: await publicUser(other, { isMatch: matched, viewerId: req.user.id }),
     is_match: matched,
     unmatched_messages: await unmatchedMessageQuota(req.user.id),
-    messages: messages.map((m) => ({ ...m, created_at: isoTime(m.created_at) })),
+    messages: messages.map((m) => ({ ...publicMessage(m), created_at: isoTime(m.created_at) })),
   });
+}));
+
+app.get('/api/message-images/:messageId', auth, ah(async (req, res) => {
+  const messageId = Number(req.params.messageId);
+  if (!Number.isInteger(messageId) || messageId < 1) return res.sendStatus(404);
+  const message = await db.get('SELECT id, sender_id, receiver_id, image_key FROM messages WHERE id = ?', [messageId]);
+  if (!message?.image_key) return res.sendStatus(404);
+  const senderId = Number(message.sender_id);
+  const receiverId = Number(message.receiver_id);
+  if (Number(req.user.id) !== senderId && Number(req.user.id) !== receiverId) return res.sendStatus(404);
+  if ((await blockedIds(req.user.id)).has(Number(req.user.id) === senderId ? receiverId : senderId)) return res.sendStatus(404);
+  const media = await storage.getPrivateMedia(message.image_key);
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  res.setHeader('Vary', 'Cookie, Authorization');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Content-Type', media.contentType);
+  res.setHeader('Content-Disposition', 'inline');
+  res.send(media.buffer);
 }));
 
 app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (req, res) => {
@@ -1706,10 +1755,38 @@ app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (
   if (text.length > 2000) return res.status(400).json({ error: 'Message too long' });
   const result = await sendConversationMessage(req.user.id, otherId, text);
   if (result.status) return res.status(result.status).json({ error: result.error, code: result.code, unmatched_messages: result.quota });
-  const payload = { ...result.message, created_at: isoTime(result.message.created_at) };
+  const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
   io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
   void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
   res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
+}));
+
+app.post('/api/messages/:userId/image', auth, messageLimiter, writeLimiter, ah(async (req, res) => {
+  if (!storage.privateMediaEnabled()) return res.status(503).json({ error: 'Private image storage is not configured yet' });
+  const otherId = Number.parseInt(req.params.userId, 10);
+  const caption = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+  const dataUrl = req.body?.dataUrl;
+  if (!dataUrl) return res.status(400).json({ error: 'Choose an image to send' });
+  if (caption.length > 2000) return res.status(400).json({ error: 'Message too long' });
+  const access = await checkConversationSend(req.user.id, otherId);
+  if (access.status) return res.status(access.status).json({ error: access.error, code: access.code, unmatched_messages: access.quota });
+  let imageKey = null;
+  try {
+    imageKey = await storage.savePrivateMedia(req.user.id, dataUrl, 'message-images');
+    const result = await sendConversationMessage(req.user.id, otherId, caption, imageKey);
+    if (result.status) {
+      await storage.deletePrivateMedia(imageKey);
+      return res.status(result.status).json({ error: result.error, code: result.code, unmatched_messages: result.quota });
+    }
+    const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
+    io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
+    void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
+    res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
+  } catch (error) {
+    if (imageKey) await storage.deletePrivateMedia(imageKey).catch(() => {});
+    const status = error.statusCode === 400 || error.statusCode === 503 ? error.statusCode : 503;
+    res.status(status).json({ error: status === 400 ? error.message : 'Image message could not be sent right now' });
+  }
 }));
 
 // ---------- photo gallery ----------
@@ -1776,6 +1853,62 @@ app.post('/api/me/photo', auth, writeLimiter, ah(async (req, res) => {
   }
 }));
 
+app.get('/api/me/private-photos', auth, ah(async (req, res) => {
+  const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ private_photos: (await publicUser(user, { self: true })).private_photos || [] });
+}));
+
+app.post('/api/me/private-photos', auth, writeLimiter, ah(async (req, res) => {
+  if (!storage.privateMediaEnabled()) return res.status(503).json({ error: 'Private image storage is not configured yet' });
+  const slots = new Set((await db.all('SELECT slot FROM private_photos WHERE user_id = ?', [req.user.id])).map((row) => Number(row.slot)));
+  const slot = [0, 1].find((candidate) => !slots.has(candidate));
+  if (slot === undefined) return res.status(400).json({ error: 'You can save up to 2 private photos' });
+  const dataUrl = req.body?.dataUrl;
+  let storageKey = null;
+  try {
+    storageKey = await storage.savePrivateMedia(req.user.id, dataUrl, 'private');
+    await db.run('INSERT INTO private_photos (user_id, storage_key, slot) VALUES (?, ?, ?)', [req.user.id, storageKey, slot]);
+    const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+    res.json({ private_photos: (await publicUser(user, { self: true })).private_photos || [] });
+  } catch (error) {
+    if (storageKey) await storage.deletePrivateMedia(storageKey).catch(() => {});
+    const slotConflict = error.code === '23505' || error.code === 'SQLITE_CONSTRAINT_UNIQUE';
+    const status = slotConflict ? 409 : error.statusCode === 400 || error.statusCode === 503 ? error.statusCode : 503;
+    res.status(status).json({ error: slotConflict ? 'You can save up to 2 private photos' : status === 400 ? error.message : 'Private photo storage is temporarily unavailable' });
+  }
+}));
+
+app.delete('/api/me/private-photos/:photoId', auth, writeLimiter, ah(async (req, res) => {
+  const photoId = Number(req.params.photoId);
+  if (!Number.isInteger(photoId) || photoId < 1) return res.status(400).json({ error: 'Choose a valid private photo' });
+  const photo = await db.get('SELECT id, storage_key FROM private_photos WHERE id = ? AND user_id = ?', [photoId, req.user.id]);
+  if (!photo) return res.status(404).json({ error: 'Private photo not found' });
+  await storage.deletePrivateMedia(photo.storage_key);
+  await db.run('DELETE FROM private_photos WHERE id = ? AND user_id = ?', [photoId, req.user.id]);
+  const user = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
+  res.json({ private_photos: (await publicUser(user, { self: true })).private_photos || [] });
+}));
+
+app.get('/api/private-photos/:photoId', auth, ah(async (req, res) => {
+  const photoId = Number(req.params.photoId);
+  if (!Number.isInteger(photoId) || photoId < 1) return res.sendStatus(404);
+  const photo = await db.get('SELECT id, user_id, storage_key FROM private_photos WHERE id = ?', [photoId]);
+  if (!photo) return res.sendStatus(404);
+  if (Number(photo.user_id) !== Number(req.user.id)) {
+    if ((await blockedIds(req.user.id)).has(Number(photo.user_id))) return res.sendStatus(404);
+    if (!(await isMatch(req.user.id, Number(photo.user_id)))) return res.sendStatus(404);
+  }
+  const media = await storage.getPrivateMedia(photo.storage_key);
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  res.setHeader('Vary', 'Cookie, Authorization');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Content-Type', media.contentType);
+  res.setHeader('Content-Disposition', 'inline');
+  res.send(media.buffer);
+}));
+
 // ---------- user search (lookup, not a directory dump) ----------
 // GET /api/search?q=&minAge=&maxAge=&distance=&interests=a,b&sort=distance|active|new&online=1
 app.get('/api/search', auth, ah(async (req, res) => {
@@ -1830,7 +1963,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
     if (onlineOnly && !(activeMs > 0 && Date.now() - activeMs < 2 * 60 * 1000)) continue;
 
     const isMatched = matchedIds.has(u.id);
-    const prof = await publicUser(u, { isMatch: isMatched });
+    const prof = await publicUser(u, { isMatch: isMatched, viewerId: me.id });
     results.push({
       ...prof,
       interests,
@@ -2032,7 +2165,7 @@ io.on('connection', async (socket) => {
       const targetId = parseInt(toUserId, 10);
       const result = await sendConversationMessage(socket.user.id, targetId, t);
       if (result.status) return reply({ error: result.error, code: result.code, unmatched_messages: result.quota });
-      const payload = { ...result.message, created_at: isoTime(result.message.created_at) };
+      const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
       io.to(`user:${targetId}`).emit('message:new', { ...payload, conversationWith: socket.user.id });
       socket.emit('message:new', { ...payload, conversationWith: targetId });
       void deliverUserNotification(targetId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });

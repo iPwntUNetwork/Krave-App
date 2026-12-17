@@ -14,7 +14,7 @@ KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R
 
 1. Use a Linux VPS with a public IPv4 address (2 GB RAM recommended). Install Docker Engine and the Docker Compose plugin.
 2. In Cloudflare DNS, point the apex `@` **A record** for `kraveapp.date` to the VPS IPv4. Add `www` only if you want that hostname too. Start with DNS-only while Caddy obtains its certificate; allow inbound TCP ports **80 and 443** on the VPS firewall.
-3. Create a Cloudflare R2 bucket (for example `krave-profile-images`), create a bucket-scoped R2 API token with object read/write, and attach the custom domain `images.kraveapp.date` to the bucket in R2 settings. Do not expose the R2 secret in frontend code.
+3. Create a public profile-image Cloudflare R2 bucket (for example `krave-profile-images`) and attach `images.kraveapp.date` as its custom domain. Create a second R2 bucket for private media (for example `krave-private-media`); keep it private, do not attach a custom domain, and grant the server token access to both buckets. Never expose R2 credentials in frontend code.
 4. Clone the repository/production branch on the VPS, then configure and start the stack:
 
    ```bash
@@ -26,7 +26,7 @@ KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R
    docker compose logs -f app caddy
    ```
 
-   Keep `DATABASE_URL` blank to use PostgreSQL bundled in the app image; keep `SEED_ON_EMPTY=false`. Set `STORAGE_DRIVER=r2`, `R2_BUCKET`, and `R2_PUBLIC_URL=https://images.kraveapp.date`. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network. Production startup refuses to use local disk for profile images. Notification channel preferences and optional browser push setup are documented in [`docs/push-notifications.md`](docs/push-notifications.md); in-app alerts work while members are connected.
+   Keep `DATABASE_URL` blank to use PostgreSQL bundled in the app image; keep `SEED_ON_EMPTY=false`. Set `STORAGE_DRIVER=r2`, `R2_BUCKET`, `R2_PUBLIC_URL=https://images.kraveapp.date`, and `R2_PRIVATE_BUCKET` to the second non-public bucket. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network. Production startup refuses to use local disk for profile images. Notification channel preferences and optional browser push setup are documented in [`docs/push-notifications.md`](docs/push-notifications.md); in-app alerts work while members are connected.
 5. Set Cloudflare SSL/TLS mode to **Full (strict)** after Caddy has a valid origin certificate. Verify `https://kraveapp.date/api/health` reports PostgreSQL and `storage: "r2"`; verify a test image loads from `https://images.kraveapp.date`.
 
    ```bash
@@ -36,7 +36,7 @@ KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R
    docker compose logs --tail=100 caddy app
    ```
 
-The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. R2 stores new profile photos. Back up PostgreSQL and R2 data appropriately; a Docker volume alone is not a backup.
+The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. The public R2 bucket stores profile photos; the separate private R2 bucket stores match-only photos and chat attachments and must remain non-public. Back up PostgreSQL and both R2 buckets appropriately; a Docker volume alone is not a backup.
 
 ### Operations
 
@@ -98,8 +98,9 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `UPLOADS_DIR` | `server/public/uploads` | Legacy/local upload directory. R2 is required in production. |
 | `STORAGE_DRIVER` | local in dev, R2 in production | `r2` stores profile images in Cloudflare R2. |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | *(unset)* | Server-only R2 credentials; scope the token to the image bucket. |
-| `R2_BUCKET` | *(unset)* | R2 bucket name (e.g. `krave-profile-images`). |
-| `R2_PUBLIC_URL` | *(unset)* | HTTPS custom domain for public images (e.g. `https://images.kraveapp.date`). |
+| `R2_BUCKET` | *(unset)* | Public profile-image R2 bucket name (e.g. `krave-profile-images`). |
+| `R2_PUBLIC_URL` | *(unset)* | HTTPS custom domain for public profile images (e.g. `https://images.kraveapp.date`). |
+| `R2_PRIVATE_BUCKET` | *(unset)* | Separate private R2 bucket for match-only photos and chat images. **Do not make it public or attach a custom domain.** Private media features stay disabled until configured. |
 | `DATA_DIR` | `server/` | Where the SQLite file lives (SQLite mode only). |
 | `MAX_PHOTOS` | `6` | Photos per profile. |
 
@@ -137,13 +138,13 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 
 - **Auth** — email/password with bcrypt and mandatory email verification, passkey registration/passwordless sign-in, 24-hour single-use confirmation links, verified Google sign-in, and JWT sessions (7 days)
 - **Profiles & privacy** — name, age, gender, bio, interests, suburb, GPS, **"Show me"** preference (everyone / women / men / non-binary), hide from Discover/Search (existing matches and chats stay available), and self-service account/data deletion
-- **Photo galleries** — up to 6 photos per profile, client-side resizing, set-main, delete, tap-through carousels; production uploads go to Cloudflare R2 and are served from its custom CDN domain
+- **Photo galleries** — up to 6 public profile photos plus 2 private photos visible only to mutual matches; profile images use the public R2 CDN while private images are stored in a separate non-public R2 bucket and served through authenticated, authorization-checked endpoints
 - **Discovery** — swipeable deck sorted by distance, distance + age filters, drag or tap, undo-friendly
 - **Nearby** — dedicated distance-sorted profile grid at `/discover/nearby`, with adjustable radius and direct profile actions
 - **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
 - **Likes you** — blurred count teaser; liker identities are not sent to the client until a future premium entitlement is available
-- **Chat** — real-time messaging, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
+- **Chat** — real-time text and image messages, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; images are privately stored and accessible only to conversation participants; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
 - **Presence** — "Active now" indicators tracked live over sockets
 - **Safety** — report with reasons, block severs matches/conversations both ways
 - **PWA** — installable to home screen with the KRAVE icon
@@ -158,7 +159,10 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | POST | `/api/auth/login` | Rate-limited |
 | GET | `/api/health` | Returns engine + DB health |
 | GET / PUT / DELETE | `/api/me` | Get/update profile visibility and preferences; includes the current unmatched-message allowance; DELETE removes the authenticated user's account and associated data |
-| POST / DELETE / PUT | `/api/me/photos` | Add / remove / reorder gallery |
+| POST / DELETE / PUT | `/api/me/photos` | Add / remove / reorder public gallery |
+| GET / POST | `/api/me/private-photos` | List/upload up to 2 private photos |
+| DELETE | `/api/me/private-photos/:photoId` | Remove a private photo |
+| GET | `/api/private-photos/:photoId` | Owner or mutual-match authorized private image delivery |
 | GET | `/api/users/:id` | Public profile |
 | GET | `/api/discover` | `?maxDistance&minAge&maxAge` |
 | POST | `/api/swipe` | `{ userId, type: 'like'\|'pass' }` |
@@ -169,6 +173,8 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | GET | `/api/interests` | Most popular interests (for filter chips) |
 | GET | `/api/matches` | Mutual matches and intro conversations + unread counts |
 | GET / POST | `/api/messages/:userId` | Load or send a chat; unmatched sends are capped at 3 per rolling 24 hours until mutual match |
+| POST | `/api/messages/:userId/image` | Send a private image attachment with an optional caption |
+| GET | `/api/message-images/:messageId` | Deliver an attachment only to its conversation participants |
 | POST | `/api/auth/forgot`, `/api/auth/reset` | Password reset flow |
 | POST | `/api/auth/passkey/options`, `/api/auth/passkey/verify` | Passwordless passkey sign-in |
 | GET | `/api/passkeys` | List the signed-in member’s saved passkeys |
@@ -212,6 +218,6 @@ Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`, `adm
 
 ## 🚨 Public launch runbook
 
-Use `https://kraveapp.date` as the app domain and `https://images.kraveapp.date` as the R2 public image domain. Set separate strong `JWT_SECRET` and `POSTGRES_PASSWORD` values, `APP_URL=https://kraveapp.date`, `STORAGE_DRIVER=r2`, R2 credentials/bucket/custom domain, Resend credentials and `ADMIN_EMAILS`. Keep `SEED_ON_EMPTY=false` and mount persistent `/data` for PostgreSQL. Caddy obtains the app's HTTPS certificate after DNS points to the VPS and ports 80/443 are reachable.
+Use `https://kraveapp.date` as the app domain and `https://images.kraveapp.date` as the public profile-image domain. Set separate strong `JWT_SECRET` and `POSTGRES_PASSWORD` values, `APP_URL=https://kraveapp.date`, `STORAGE_DRIVER=r2`, both R2 bucket names (including `R2_PRIVATE_BUCKET`), R2 credentials/custom domain, Resend credentials and `ADMIN_EMAILS`. Keep `SEED_ON_EMPTY=false` and mount persistent `/data` for PostgreSQL. Caddy obtains the app's HTTPS certificate after DNS points to the VPS and ports 80/443 are reachable.
 
-Before advertising: test age/legal signup gates, profile images uploading to and loading from R2, matching/chat, password reset email, report/photo moderation, support inbox monitoring, account deletion, backups/restores, and PWA install on real phones. R2 photo objects are public through the custom domain; do not upload private material. Keep nightly PostgreSQL backups off the VPS; `/data` volume persistence is not a backup.
+Before advertising: test age/legal signup gates, profile images uploading to and loading from R2, private photos and message images against the non-public private bucket, matching/chat access controls, password reset email, report/photo moderation, support inbox monitoring, account deletion, backups/restores, and PWA install on real phones. Public profile-photo objects remain accessible through the custom domain; private photos/chat attachments must be in the separate bucket with no public domain, and are only served by authorization-checked endpoints. Keep nightly PostgreSQL backups off the VPS; `/data` volume persistence is not a backup.
