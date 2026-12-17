@@ -14,7 +14,7 @@ let publicUrl = '';
 let publicPathPrefix = '';
 const privateBucket = driver === 'r2' ? String(process.env.R2_PRIVATE_BUCKET || '').trim() : '';
 const privateDir = path.join(process.env.DATA_DIR || __dirname, 'private-media');
-fs.mkdirSync(privateDir, { recursive: true });
+if (driver === 'local') fs.mkdirSync(privateDir, { recursive: true });
 if (driver === 'r2') {
   const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL } = process.env;
   if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET || !R2_PUBLIC_URL) {
