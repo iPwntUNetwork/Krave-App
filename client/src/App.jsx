@@ -3,6 +3,7 @@ import { io } from 'socket.io-client';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import { api, getPreviewAuthFallback, getProtectedMediaUrl, getRuntimeConfig, getToken, setToken } from './api';
 import AdminPanel from './AdminPanel';
+const LiveScreen = React.lazy(() => import('./LiveScreen.jsx'));
 import './passkey.css';
 import './private-media.css';
 
@@ -133,7 +134,7 @@ function timeLeft(iso) {
 }
 
 // ---------------- Legal ----------------
-const LEGAL_VERSION = '2026-12-13.1';
+const LEGAL_VERSION = '2026-12-13.2';
 const LEGAL = {
   terms: {
     title: 'Terms of Service',
@@ -141,8 +142,8 @@ const LEGAL = {
       { heading: '1. Who can use KRAVE', text: 'KRAVE is for people aged 18 and over. By creating an account, you confirm that you are at least 18. Age is self-declared; KRAVE does not currently verify identity or date of birth. Do not create an account if you are under 18.' },
       { heading: '2. Your account', text: 'Give accurate information, keep your login details secure, and use one account for yourself. You are responsible for activity through your account. Tell us promptly through the in-app support page if you believe someone has accessed it without permission.' },
       { heading: '3. Respectful and lawful use', text: 'Do not harass, threaten, stalk, discriminate against, impersonate, defraud, spam, exploit, or endanger anyone. Do not use KRAVE for unlawful activity, to share another person’s private information, or to bypass a block or suspension. Do not upload illegal, intimate, exploitative, hateful, or otherwise harmful content.' },
-      { heading: '4. Photos and other content', text: 'Only upload content you own or have permission to share, and do not post another person’s image without their consent. You keep ownership of your content. You give KRAVE App permission to host, resize, display, and deliver it only as needed to operate KRAVE and its safety features. Public profile images may be retrieved by anyone with their image URL. Private photos are intended only for your mutual matches, and images sent in chat are intended only for the conversation participants; do not treat either feature as protection against screenshots or saving by an authorized viewer. You can remove your photos; public image caches may take time to expire.' },
-      { heading: '5. Safety and moderation', text: 'Use block and report tools when needed. Meet people offline at your own discretion; consider meeting in a public place, telling someone you trust, and arranging your own transport. KRAVE may review reports, remove content, restrict features, temporarily suspend (“jail”), or permanently ban accounts when reasonably needed to protect users or enforce these Terms. You may contact support to question an action.' },
+      { heading: '4. Photos, streams and other content', text: 'Only upload or broadcast content you own or have permission to share. Do not post another person’s image or include them in a live broadcast without their consent. You keep ownership of your content. You give KRAVE App permission to host, resize, display and deliver uploaded content only as needed to operate KRAVE and its safety features. Live audio and video are transmitted in real time through LiveKit to people who join the broadcast; KRAVE does not record or store live broadcasts by default. Viewers may still capture or save what they can see or hear. Public profile images may be retrieved by anyone with their image URL. Private photos are intended only for your mutual matches, and images sent in chat are intended only for the conversation participants; do not treat either feature as protection against screenshots or saving by an authorized viewer. You can remove your photos; public image caches may take time to expire.' },
+      { heading: '5. Safety and moderation', text: 'Use block and report tools when needed. Meet people offline at your own discretion; consider meeting in a public place, telling someone you trust, and arranging your own transport. Only broadcast yourself or people who have clearly agreed to be on camera, and do not use live streams to harass, exploit, threaten, or endanger anyone. KRAVE may review reports, end a live broadcast, remove content, restrict features, temporarily suspend (“jail”), or permanently ban accounts when reasonably needed to protect users or enforce these Terms. You may contact support to question an action.' },
       { heading: '6. Service availability and liability', text: 'KRAVE is provided on an “as available” basis. We work to keep it operating but cannot promise uninterrupted or error-free service, that you will meet anyone, or that another user’s profile is accurate. To the extent permitted by law, KRAVE App is not responsible for user conduct or in-person interactions. Nothing in these Terms excludes rights that cannot legally be excluded.' },
       { heading: '7. Changes and contact', text: 'We may update the service or these Terms. If a material change affects your use, we will take reasonable steps to notify you in the app. Continued use after an updated version takes effect means you accept it. For questions or privacy requests, use the Contact & Privacy Requests page at /support.' },
     ],
@@ -151,11 +152,10 @@ const LEGAL = {
     title: 'Privacy Policy',
     sections: [
       { heading: '1. Who handles your information', text: 'KRAVE App operates KRAVE and is responsible for the personal information described here. This policy explains what the app collects, why it is used, and the choices available to you.' },
-      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. We also keep notification preferences, reports, blocks, support requests, account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys. Do not put sensitive information in your profile or support message.' },
-      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching and chat, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
-
+      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. When you host or watch a live broadcast, your live audio/video is transmitted in real time by our live-streaming provider; KRAVE does not record or store live broadcasts by default. We also keep notification preferences, reports, blocks, support requests, live-session metadata such as host, title, start/end times and broadcast safety consent, and account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys. Do not put sensitive information in your profile or support message.' },
+      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching, chat and live broadcasts, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
       { heading: '4. Photos and visibility', text: 'Public profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve those public images. Private photos and chat attachments are stored in a separate non-public object-storage bucket and delivered through KRAVE’s authenticated endpoints: private photos are available to the owner and current mutual matches, while a chat image is available only to the conversation participants and is blocked if either participant blocks the other. Removing private content deletes its stored object; public profile-photo caches may take up to about an hour to expire. An authorized viewer may still capture or save an image.' },
-      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, Resend for account-verification, password-reset, and optional notification emails, and browser push services (such as the provider for your browser/device) when you opt in. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
+      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, LiveKit to transmit live audio/video and process connection/session data needed for delivery, Resend for account-verification, password-reset, and optional notification emails, and browser push services (such as the provider for your browser/device) when you opt in. KRAVE does not record or store broadcasts by default. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
       { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. You can change in-app, push, and email notification preferences there; push can be disabled per device, and push services may also need to be disabled in your device/browser settings. Account deletion removes the account and associated profile, photos, likes, messages, notification preferences, push subscriptions, and notification logs from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
 
       { heading: '7. Security and contact', text: 'We use access controls and security measures intended to protect information, but no online service can guarantee absolute security. To request access, correction, deletion, or ask a privacy question, use the Contact & Privacy Requests page at /support. KRAVE App will review and respond to requests; please do not send passwords or identity documents through the form.' },
@@ -2131,14 +2131,17 @@ export default function App() {
   const [booting, setBooting] = useState(!publicLegalKind);
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile'].includes(requested)) return requested;
+    if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) return requested;
+    if (window.location.pathname === '/live') return 'live';
     return window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover';
   });
   const navigate = (next) => {
+    if (liveHostActive && next !== 'live') return;
     setTab(next);
-    const path = next === 'nearby' ? '/discover/nearby' : '/';
+    const path = next === 'nearby' ? '/discover/nearby' : next === 'live' ? '/live' : '/';
     if (window.location.pathname !== path) window.history.pushState(null, '', path);
   };
+  const [liveHostActive, setLiveHostActive] = useState(false);
   const [chatWith, setChatWith] = useState(null);
   const [matches, setMatches] = useState([]);
   const [socket, setSocket] = useState(null);
@@ -2166,13 +2169,19 @@ export default function App() {
 
   useEffect(() => {
     const onPopState = () => {
+      if (liveHostActive) {
+        if (window.location.pathname !== '/live') window.history.replaceState(null, '', '/live');
+        setTab('live');
+        return;
+      }
       const requested = new URLSearchParams(window.location.search).get('tab');
-      if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile'].includes(requested)) setTab(requested);
+      if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) setTab(requested);
+      else if (window.location.pathname === '/live') setTab('live');
       else setTab(window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [liveHostActive]);
 
   const loadMatches = useCallback(async () => {
     try { setMatches(await api.matches()); } catch { /* ignore */ }
@@ -2338,20 +2347,22 @@ export default function App() {
             </header>
             <main className="app-main">
               {tab === 'discover' && <DiscoverScreen me={me} onOpenProfile={openProfile} onMatch={setMatchCelebration} />}
+              {tab === 'live' && <React.Suspense fallback={<div className="live-loading">Opening KRAVE Live…</div>}><LiveScreen onLiveStatusChange={setLiveHostActive} /></React.Suspense>}
               {tab === 'search' && <SearchScreen me={me} onOpenProfile={openProfile} />}
               {tab === 'nearby' && <NearbyScreen me={me} onOpenProfile={openProfile} onGoProfile={() => navigate('profile')} />}
               {tab === 'likes' && <LikesScreen onGoDiscover={() => navigate('discover')} />}
               {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} />}
               {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} />}
             </main>
-            <nav className="tabbar">
+            {!liveHostActive && <nav className="tabbar">
               <button className={tab === 'discover' ? 'active' : ''} onClick={() => navigate('discover')}>🧭<span>Discover</span></button>
+              <button className={tab === 'live' ? 'active' : ''} onClick={() => navigate('live')}>🔴<span>Live</span></button>
               <button className={tab === 'nearby' ? 'active' : ''} onClick={() => navigate('nearby')}>⌖<span>Nearby</span></button>
               <button className={tab === 'search' ? 'active' : ''} onClick={() => navigate('search')}>🔍<span>Search</span></button>
               <button className={tab === 'likes' ? 'active' : ''} onClick={() => navigate('likes')}>✧<span>Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
               <button className={tab === 'matches' ? 'active' : ''} onClick={() => navigate('matches')}>◌<span>Chats{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
               <button className={tab === 'profile' ? 'active' : ''} onClick={() => navigate('profile')}>○<span>Profile</span></button>
-            </nav>
+            </nav>}
           </>
         )}
       </div>

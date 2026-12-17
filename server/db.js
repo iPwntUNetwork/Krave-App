@@ -111,6 +111,18 @@ CREATE TABLE IF NOT EXISTS reports (
   resolved INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now'))
 );
+CREATE TABLE IF NOT EXISTS live_sessions (
+  id TEXT PRIMARY KEY,
+  host_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  room_name TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'live' CHECK(status IN ('live', 'ended')),
+  consent_accepted_at TEXT NOT NULL DEFAULT (datetime('now')),
+  started_at TEXT NOT NULL DEFAULT (datetime('now')),
+  ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_live_sessions_status_started ON live_sessions(status, started_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_live_sessions_one_live_per_host ON live_sessions(host_id) WHERE status = 'live';
 CREATE TABLE IF NOT EXISTS password_resets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -356,6 +368,18 @@ CREATE TABLE IF NOT EXISTS reports (
   resolved INTEGER DEFAULT 0,
   created_at TIMESTAMPTZ DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS live_sessions (
+  id TEXT PRIMARY KEY,
+  host_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  room_name TEXT NOT NULL UNIQUE,
+  title TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'live' CHECK(status IN ('live', 'ended')),
+  consent_accepted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  ended_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_live_sessions_status_started ON live_sessions(status, started_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_live_sessions_one_live_per_host ON live_sessions(host_id) WHERE status = 'live';
 CREATE TABLE IF NOT EXISTS password_resets (
   id SERIAL PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

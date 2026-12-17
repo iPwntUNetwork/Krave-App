@@ -140,4 +140,11 @@ export const api = {
   adminDeleteUserPhoto: (userId, photoId) => req(`/admin/users/${userId}/photos/${photoId}`, { method: 'DELETE' }),
   adminBan: (id, durationHours, reason) => req(`/admin/users/${id}/ban`, { method: 'POST', body: JSON.stringify({ durationHours, reason }) }),
   adminUnban: (id) => req(`/admin/users/${id}/unban`, { method: 'POST' }),
+  liveSessions: () => req('/live/sessions'),
+  startLive: (title, consent) => req('/live/start', { method: 'POST', body: JSON.stringify({ title, consent }) }),
+  joinLive: (id) => req(`/live/${encodeURIComponent(id)}/join`, { method: 'POST' }),
+  endLive: (id) => req(`/live/${encodeURIComponent(id)}/end`, { method: 'POST' }),
+  reportLive: (id, reason, details) => req(`/live/${encodeURIComponent(id)}/report`, { method: 'POST', body: JSON.stringify({ reason, details }) }),
+  adminLiveSessions: () => req('/admin/live'),
+  adminEndLive: (id) => req(`/admin/live/${encodeURIComponent(id)}/end`, { method: 'POST' }),
 };

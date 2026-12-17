@@ -24,6 +24,7 @@ export default function AdminPanel({ onClose }) {
   const [tab, setTab] = useState('reports');
   const [reports, setReports] = useState([]);
   const [requests, setRequests] = useState([]);
+  const [liveSessions, setLiveSessions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyKey, setBusyKey] = useState('');
   const [error, setError] = useState('');
@@ -57,9 +58,10 @@ export default function AdminPanel({ onClose }) {
     setLoading(true);
     setError('');
     try {
-      const [nextReports, nextRequests] = await Promise.all([api.adminReports(), api.adminSupportRequests()]);
+      const [nextReports, nextRequests, nextLiveSessions] = await Promise.all([api.adminReports(), api.adminSupportRequests(), api.adminLiveSessions()]);
       setReports(nextReports);
       setRequests(nextRequests);
+      setLiveSessions(nextLiveSessions);
     } catch (err) {
       setError(err.message || 'Could not load moderation data. Try again.');
     } finally {
@@ -213,6 +215,19 @@ export default function AdminPanel({ onClose }) {
     finally { setBusyKey(''); }
   };
 
+  const endLiveSession = async (session) => {
+    if (!window.confirm(`End ${session.host_name || 'this member'}’s live broadcast now? Everyone in the room will be disconnected.`)) return;
+    setBusyKey(`live:${session.id}`);
+    setError('');
+    setNotice('');
+    try {
+      await api.adminEndLive(session.id);
+      setNotice('Live broadcast ended.');
+      await loadInbox();
+    } catch (err) { setError(err.message || 'Could not end this live broadcast.'); }
+    finally { setBusyKey(''); }
+  };
+
   const openReports = reports.filter(reportIsOpen).length;
   const visibleReports = reports.filter((report) => reportFilter === 'all' || (reportFilter === 'open' ? reportIsOpen(report) : !reportIsOpen(report)));
   const actionUser = (id, name, email, isBanned, banUntil, banReason) => ({ id, name, email, is_banned: isBanned, ban_until: banUntil, ban_reason: banReason });
@@ -238,6 +253,7 @@ export default function AdminPanel({ onClose }) {
         <nav className="moderation-tabs" aria-label="Moderation sections">
           <button className={tab === 'reports' ? 'active' : ''} onClick={() => setTab('reports')}>Reports <span>{openReports}</span></button>
           <button className={tab === 'accounts' ? 'active' : ''} onClick={() => setTab('accounts')}>Accounts</button>
+          <button className={tab === 'live' ? 'active' : ''} onClick={() => setTab('live')}>Live <span>{liveSessions.length}</span></button>
           <button className={tab === 'requests' ? 'active' : ''} onClick={() => setTab('requests')}>Support inbox</button>
         </nav>
 
@@ -255,6 +271,23 @@ export default function AdminPanel({ onClose }) {
 
         <div className="moderation-content">
           {loading && <div className="moderation-loading" role="status"><span className="moderation-spinner" /> Loading moderation data…</div>}
+
+          {!loading && tab === 'live' && (
+            <>
+              <div className="moderation-section-heading"><div><h3>Active broadcasts</h3><p>Review live sessions and end a broadcast immediately if needed.</p></div></div>
+              {liveSessions.length === 0 ? <div className="moderation-empty"><span>✓</span><strong>No active broadcasts</strong><p>Live sessions will appear here while they’re active.</p></div> : (
+                <div className="moderation-list">
+                  {liveSessions.map((session) => (
+                    <article className="moderation-card" key={session.id}>
+                      <div className="moderation-card-top"><span className="moderation-status open">LIVE</span><time>Started {formatDate(session.started_at)}</time></div>
+                      <div className="moderation-member-meta"><strong>{session.title || 'Untitled broadcast'}</strong><span>{session.host_name} · {session.host_email} · Member #{session.host_id}</span></div>
+                      <div className="moderation-actions"><button className="moderation-danger" onClick={() => endLiveSession(session)} disabled={busyKey === `live:${session.id}`}>{busyKey === `live:${session.id}` ? 'Ending…' : 'End broadcast'}</button></div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
 
           {!loading && tab === 'reports' && (
             <>

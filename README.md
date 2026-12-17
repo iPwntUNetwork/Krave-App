@@ -89,6 +89,8 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `EMAIL_FROM` | *(unset)* | Sender address/name on a verified Resend domain. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | *(unset)* | Optional Web Push VAPID key pair. Keep the private key secret and stable. |
 | `VAPID_SUBJECT` | `https://kraveapp.date/support` | Contact URI included with Web Push requests. |
+| `LIVEKIT_URL` | *(unset)* | WebSocket URL for the managed LiveKit service (`wss://...`). Live video is disabled unless all three LiveKit values are set. |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | *(unset)* | Server-only LiveKit credentials used to create short-lived host/viewer room tokens. Keep the secret private. |
 | `APP_URL` | `https://kraveapp.date` | Public base URL used in account-verification/password-reset links and as the default WebAuthn origin/RP host. |
 | `WEBAUTHN_RP_ID` | hostname from `APP_URL` | Optional WebAuthn relying-party ID; set only to the app hostname (for example `kraveapp.date`, no scheme/path). |
 | `WEBAUTHN_ORIGINS` | origin from `APP_URL` | Optional comma-separated exact WebAuthn origins for intentionally supported app origins. |
@@ -113,9 +115,13 @@ Google sign-in is currently **off**. To enable it:
 3. Set `GOOGLE_CLIENT_ID=<your client id>` and `GOOGLE_AUTH_ENABLED=true` in `.env`, then run `docker compose up -d`.
 4. New Google users complete the 18+ age, gender, location and Terms step before their account is created.
 
+### Host-only live broadcasts
+
+KRAVE Live uses a managed LiveKit service for real-time camera/microphone delivery; the KRAVE VPS handles authorization, sessions, and moderation, not media. The feature remains off until `LIVEKIT_URL`, `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET` are configured. Setup and safety details: [`docs/live-streaming.md`](docs/live-streaming.md).
+
 ### Moderation console
 
-Set `ADMIN_EMAILS=admin1@example.com,admin2@example.com` in the VPS `.env`. Each admin must sign in with a matching KRAVE account; the Profile page then shows **Moderation console**. It contains open/reviewed reports, member search, name/bio editing to remove explicit or abusive wording, photo review/removal, temporary or permanent suspension, and the support/privacy inbox. Temporary suspensions expire automatically; lifting a suspension revokes sessions and the member must sign in again. Monitor the support inbox manually because requests do not send email notifications.
+Set `ADMIN_EMAILS=admin1@example.com,admin2@example.com` in the VPS `.env`. Each admin must sign in with a matching KRAVE account; the Profile page then shows **Moderation console**. It contains open/reviewed reports, member search, name/bio editing to remove explicit or abusive wording, photo review/removal, temporary or permanent suspension, active live-session review/termination, and the support/privacy inbox. Temporary suspensions expire automatically; lifting a suspension revokes sessions and the member must sign in again. Monitor the support inbox manually because requests do not send email notifications.
 
 **Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
