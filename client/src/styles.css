@@ -556,6 +556,113 @@ input, select, textarea { font-family: inherit; }
 .sheet { text-align: center; }
 .sheet .btn-ghost.btn-block, .sheet .btn-danger.btn-block { margin-top: 10px; }
 
+/* ---------- notifications ---------- */
+.notification-settings {
+  margin: 14px 0 18px;
+  padding: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.notification-settings h3 { margin: 0 0 4px; font-size: 16px; }
+.notification-settings p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
+.notification-settings small { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; line-height: 1.4; }
+.krave-toast {
+  position: fixed;
+  z-index: 10000;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 24px));
+  padding: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: 0 12px 38px rgba(0,0,0,.35);
+}
+.krave-toast > div { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.krave-toast strong { font-size: 14px; }
+.krave-toast span { color: var(--muted); font-size: 12px; }
+.krave-toast button { flex-shrink: 0; }
+.krave-toast button:not(.krave-toast-dismiss) { padding: 7px 10px; border-radius: 9px; background: var(--grad); color: #fff; font-weight: 700; }
+.krave-toast .krave-toast-dismiss { border: 0; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; }
+@media (max-width: 480px) { .notification-settings { align-items: stretch; flex-direction: column; } .notification-settings .btn-ghost { width: 100%; } }
+
+/* ---------- likes teaser (identities are not sent to the client) ---------- */
+.likes-teaser { max-width: 620px; margin: 0 auto; }
+.likes-teaser-count { margin: 0 0 16px; color: var(--muted); }
+.likes-teaser-count strong { color: var(--primary); }
+.likes-teaser-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.likes-teaser-card {
+  position: relative;
+  min-height: 188px;
+  padding: 14px 10px;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: linear-gradient(150deg, var(--surface-2), var(--surface));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+.likes-teaser-avatar {
+  position: relative;
+  width: 74px;
+  height: 74px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: radial-gradient(circle at 35% 28%, rgba(255,255,255,.28), transparent 36%), var(--grad);
+  filter: blur(5px);
+  opacity: .8;
+}
+.likes-teaser-avatar::before {
+  content: '';
+  position: absolute;
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  top: 12px;
+  left: 24px;
+  background: rgba(255,255,255,.82);
+}
+.likes-teaser-avatar::after {
+  content: '';
+  position: absolute;
+  width: 52px;
+  height: 35px;
+  border-radius: 30px 30px 14px 14px;
+  bottom: -5px;
+  left: 11px;
+  background: rgba(255,255,255,.72);
+}
+.likes-teaser-lines { width: 82%; display: grid; gap: 6px; filter: blur(4px); }
+.likes-teaser-lines i { display: block; height: 7px; border-radius: 10px; background: var(--muted); opacity: .45; }
+.likes-teaser-lines i:nth-child(2) { width: 70%; margin: auto; }
+.likes-teaser-lines i:nth-child(3) { width: 48%; margin: auto; }
+.likes-teaser-lock { position: absolute; top: 8px; right: 8px; font-size: 13px; }
+.likes-teaser-note {
+  margin-top: 14px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 4px;
+  text-align: center;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.likes-teaser-note span { color: var(--muted); font-size: 13px; line-height: 1.45; }
+@media (max-width: 360px) { .likes-teaser-grid { gap: 6px; } .likes-teaser-card { min-height: 160px; padding: 10px 6px; } .likes-teaser-avatar { width: 60px; height: 60px; } }
+
 /* ---------- likes grid ---------- */
 .likes-grid { display: flex; flex-direction: column; gap: 12px; }
 

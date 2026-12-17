@@ -26,7 +26,7 @@ KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R
    docker compose logs -f app caddy
    ```
 
-   Keep `DATABASE_URL` blank to use PostgreSQL bundled in the app image; keep `SEED_ON_EMPTY=false`. Set `STORAGE_DRIVER=r2`, `R2_BUCKET`, and `R2_PUBLIC_URL=https://images.kraveapp.date`. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network. Production startup refuses to use local disk for profile images.
+   Keep `DATABASE_URL` blank to use PostgreSQL bundled in the app image; keep `SEED_ON_EMPTY=false`. Set `STORAGE_DRIVER=r2`, `R2_BUCKET`, and `R2_PUBLIC_URL=https://images.kraveapp.date`. The Compose stack publishes only Caddy's 80/443 ports; the app/Postgres port is private to the Compose network. Production startup refuses to use local disk for profile images. Notification channel preferences and optional browser push setup are documented in [`docs/push-notifications.md`](docs/push-notifications.md); in-app alerts work while members are connected.
 5. Set Cloudflare SSL/TLS mode to **Full (strict)** after Caddy has a valid origin certificate. Verify `https://kraveapp.date/api/health` reports PostgreSQL and `storage: "r2"`; verify a test image loads from `https://images.kraveapp.date`.
 
    ```bash
@@ -85,8 +85,10 @@ For lightweight backend development without PostgreSQL, run `npm start` with `NO
 | `JWT_SECRET` | dev-only file | **Required in production.** Signs login tokens. |
 | `GOOGLE_CLIENT_ID` | *(unset)* | Public Google OAuth Web Client ID. When set, shows "Continue with Google". Add your site URL as an authorized JavaScript origin in Google Cloud. |
 | `ADMIN_EMAILS` | *(unset)* | Comma-separated account emails allowed into the moderation console. Set this before deployment; admins sign in with those accounts. |
-| `RESEND_API_KEY` | *(unset)* | Required in production for verification and password-reset email. |
+| `RESEND_API_KEY` | *(unset)* | Required in production for verification/password-reset email; also powers optional member email alerts when enabled in Profile. |
 | `EMAIL_FROM` | *(unset)* | Sender address/name on a verified Resend domain. |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | *(unset)* | Optional Web Push VAPID key pair. Keep the private key secret and stable. |
+| `VAPID_SUBJECT` | `https://kraveapp.date/support` | Contact URI included with Web Push requests. |
 | `APP_URL` | `https://kraveapp.date` | Public base URL used in account-verification and password-reset links. |
 | `SWIPE_LIMIT` | `25` | New swipes allowed per account in a rolling 24-hour period. |
 | `PORT` | `3000` | Internal app port, proxied by Caddy in the VPS Compose setup. |
@@ -138,8 +140,8 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 - **Nearby** — dedicated distance-sorted profile grid at `/discover/nearby`, with adjustable radius and direct profile actions
 - **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
-- **Likes you** — dedicated screen with one-tap like-back
-- **Chat** — real-time messaging, typing indicators, unread badges; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
+- **Likes you** — blurred count teaser; liker identities are not sent to the client until a future premium entitlement is available
+- **Chat** — real-time messaging, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
 - **Presence** — "Active now" indicators tracked live over sockets
 - **Safety** — report with reasons, block severs matches/conversations both ways
 - **PWA** — installable to home screen with the KRAVE icon
@@ -159,7 +161,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | GET | `/api/discover` | `?maxDistance&minAge&maxAge` |
 | POST | `/api/swipe` | `{ userId, type: 'like'\|'pass' }` |
 | POST | `/api/unlike` | Undo a swipe |
-| GET | `/api/likes` | Who liked you |
+| GET | `/api/likes` | Count-only likes teaser; identities are withheld until premium access exists |
 | GET | `/api/search` | Browse/search users: `?q&distance&minAge&maxAge&interests&sort&online` |
 | GET | `/api/nearby` | Distance-sorted browse: `?distance&minAge&maxAge` |
 | GET | `/api/interests` | Most popular interests (for filter chips) |
@@ -170,9 +172,12 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 | POST | `/api/support` | Public, rate-limited privacy/support request form |
 | GET / POST / DELETE | `/api/admin/support-requests` | Admin-only inbox, resolve and delete requests |
 | GET / POST / DELETE | `/api/admin/reports` and moderation routes | Admin-only report review, photo moderation and ban controls |
-| POST | `/api/block`, `/api/report` | Safety |
+| POST | `/api/block`, `/api/report` | Safety; new reports alert admins through their selected channels |
+| GET / PUT | `/api/notification-preferences` | Read/update in-app and email alert preferences |
+| GET | `/api/push/config`, `/api/push/status` | Authenticated Web Push availability and subscription status |
+| POST / DELETE | `/api/push/subscribe` | Add or remove the current device's push subscription |
 
-Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`.
+Realtime: `message:send`, `message:new`, `typing`, `match:new`, `presence`, `admin:report:new`. In-app alerts are configurable, email alerts are opt-in and throttled, and browser/device push requires opt-in and VAPID configuration. See [`docs/push-notifications.md`](docs/push-notifications.md).
 
 ---
 

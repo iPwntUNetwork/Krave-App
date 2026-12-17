@@ -134,11 +134,13 @@ const LEGAL = {
     title: 'Privacy Policy',
     sections: [
       { heading: '1. Who handles your information', text: 'KRAVE App operates KRAVE and is responsible for the personal information described here. This policy explains what the app collects, why it is used, and the choices available to you.' },
-      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. We also keep reports, blocks, support requests, account/session and security records. Do not put sensitive information in your profile or support message.' },
-      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching and chat, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
+      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. We also keep notification preferences, reports, blocks, support requests, account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys. Do not put sensitive information in your profile or support message.' },
+      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching and chat, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
+
       { heading: '4. Photos and visibility', text: 'Profile content is visible to other KRAVE members as needed for the service. Profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve that image. Deleting a photo removes its stored object, but browser/CDN caches can take up to about an hour to expire.' },
-      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, and Resend for account-verification and password-reset emails. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
-      { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. Account deletion removes the account and associated profile, photos, likes and messages from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
+      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, Resend for account-verification, password-reset, and optional notification emails, and browser push services (such as the provider for your browser/device) when you opt in. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
+      { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. You can change in-app, push, and email notification preferences there; push can be disabled per device, and push services may also need to be disabled in your device/browser settings. Account deletion removes the account and associated profile, photos, likes, messages, notification preferences, push subscriptions, and notification logs from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
+
       { heading: '7. Security and contact', text: 'We use access controls and security measures intended to protect information, but no online service can guarantee absolute security. To request access, correction, deletion, or ask a privacy question, use the Contact & Privacy Requests page at /support. KRAVE App will review and respond to requests; please do not send passwords or identity documents through the form.' },
     ],
   },
@@ -1336,16 +1338,16 @@ function SafetySheet({ user, onClose, onBlocked }) {
   );
 }
 
-// ---------------- Likes (who liked you) ----------------
-function LikesScreen({ onLikedBack, onGoDiscover, onOpenProfile }) {
-  const [likes, setLikes] = useState([]);
+// ---------------- Likes (premium teaser) ----------------
+function LikesScreen({ onGoDiscover }) {
+  const [likeCount, setLikeCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     try {
-      setLikes(await api.likes());
+      const result = await api.likes();
+      setLikeCount(Math.max(0, Number(result?.count) || 0));
     } catch (e) {
       setError(e.message);
     }
@@ -1354,33 +1356,11 @@ function LikesScreen({ onLikedBack, onGoDiscover, onOpenProfile }) {
 
   useEffect(() => { load(); }, [load]);
 
-  const likeBack = async (u) => {
-    setBusyId(u.id);
-    try {
-      const res = await api.swipe(u.id, 'like');
-      setLikes((l) => l.filter((x) => x.id !== u.id));
-      onLikedBack(res);
-    } catch (e) {
-      setError(e.message);
-    }
-    setBusyId(null);
-  };
-
-  const pass = async (u) => {
-    setBusyId(u.id);
-    try {
-      await api.swipe(u.id, 'pass');
-      setLikes((l) => l.filter((x) => x.id !== u.id));
-    } catch (e) {
-      setError(e.message);
-    }
-    setBusyId(null);
-  };
-
   if (loading) return <div className="empty">Loading…</div>;
-  if (!likes.length) {
+  if (!likeCount) {
     return (
       <div className="empty">
+        {error && <div className="error">{error}</div>}
         <div className="empty-emoji">✧</div>
         <h3>No new interest yet</h3>
         <p>When someone likes your profile, you&rsquo;ll find them here.</p>
@@ -1390,30 +1370,25 @@ function LikesScreen({ onLikedBack, onGoDiscover, onOpenProfile }) {
   }
 
   return (
-    <div>
-      <h2 className="screen-title">Likes you</h2>
+    <section className="likes-teaser" aria-labelledby="likes-teaser-title">
+      <h2 className="screen-title" id="likes-teaser-title">Likes you</h2>
       {error && <div className="error">{error}</div>}
-      <div className="likes-grid">
-        {likes.map((u) => (
-          <div key={u.id} className="like-card">
-            <button className="like-card-photo like-card-view" onClick={() => onOpenProfile(u, 'likes')} aria-label={`View ${u.name}'s profile`}>
-              {u.avatar_url ? <img src={u.avatar_url} alt="" /> : <div className="like-card-initial">{u.name[0]}</div>}
-              {u.online && <span className="like-online" title="Active now" />}
-            </button>
-            <div className="like-card-body">
-              <div className="like-card-name">{u.name}, {u.age}</div>
-              {u.city && <div className="like-card-city">{u.city}</div>}
-              {u.bio && <div className="like-card-bio">{u.bio}</div>}
-              <button className="like-profile-link" onClick={() => onOpenProfile(u, 'likes')}>View profile ↗</button>
-              <div className="like-card-actions">
-                <button className="btn-pass-sm" onClick={() => pass(u)} disabled={busyId === u.id}>✕</button>
-                <button className="btn-like-sm" onClick={() => likeBack(u)} disabled={busyId === u.id}>✦</button>
-              </div>
-            </div>
+      <p className="likes-teaser-count">You have <strong>{likeCount}</strong> {likeCount === 1 ? 'like' : 'likes'} waiting.</p>
+      <div className="likes-teaser-grid" aria-hidden="true">
+        {Array.from({ length: Math.min(likeCount, 3) }, (_, index) => (
+          <div className="likes-teaser-card" key={index}>
+            <div className="likes-teaser-avatar"><span /></div>
+            <div className="likes-teaser-lines"><i /><i /><i /></div>
+            <span className="likes-teaser-lock">🔒</span>
           </div>
         ))}
       </div>
-    </div>
+      <div className="likes-teaser-note">
+        <strong>See who’s interested</strong>
+        <span>Likes You will be a premium feature. Names and photos stay hidden for now.</span>
+      </div>
+      <button className="btn-primary" style={{ marginTop: 16 }} onClick={onGoDiscover}>Explore profiles</button>
+    </section>
   );
 }
 
@@ -1594,8 +1569,122 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
   );
 }
 
+function decodeVapidKey(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  return Uint8Array.from(raw, (char) => char.charCodeAt(0));
+}
+
+function NotificationSettings({ onPreferencesChange }) {
+  const [config, setConfig] = useState(null);
+  const [preferences, setPreferences] = useState({ inApp: true, email: false });
+  const [emailAvailable, setEmailAvailable] = useState(false);
+  const [subscribed, setSubscribed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const supported = typeof window !== 'undefined'
+    && 'Notification' in window
+    && 'serviceWorker' in navigator
+    && 'PushManager' in window;
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([api.notificationPreferences(), api.pushConfig()]).then(async ([prefs, nextConfig]) => {
+      if (!alive) return;
+      setPreferences({ inApp: prefs.inApp, email: prefs.email });
+      setEmailAvailable(prefs.emailAvailable);
+      setConfig(nextConfig);
+      const registration = supported ? await navigator.serviceWorker.ready.catch(() => null) : null;
+      const subscription = await registration?.pushManager?.getSubscription();
+      if (alive) setSubscribed(Boolean(subscription) && Boolean(prefs.push) && Boolean(prefs.pushSubscribed));
+    }).catch(() => { if (alive) setConfig({ enabled: false }); });
+    return () => { alive = false; };
+  }, [supported]);
+
+  const savePreferences = async (next) => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const saved = await api.updateNotificationPreferences(next);
+      const updated = { ...preferences, ...saved };
+      setPreferences(updated);
+      onPreferencesChange?.(updated);
+      setMessage('Notification preferences saved.');
+    } catch (error) {
+      setMessage(error.message || 'Could not save notification preferences.');
+    }
+    setBusy(false);
+  };
+
+  const enablePush = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      if (!supported) throw new Error('Push notifications are not supported by this browser.');
+      if (!config?.enabled || !config.publicKey) throw new Error('Browser push is not configured on the KRAVE server yet.');
+      if (Notification.permission === 'denied') throw new Error('Notifications are blocked in browser settings. Allow them for KRAVE, then try again.');
+      const permission = await Notification.requestPermission();
+      if (permission !== 'granted') throw new Error('Allow notifications in the browser prompt to enable push alerts.');
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: decodeVapidKey(config.publicKey) });
+      }
+      await api.subscribePush(subscription.toJSON());
+      setSubscribed(true);
+      setMessage('Push notifications are on for this device.');
+    } catch (error) {
+      setMessage(error.message || 'Could not enable push notifications.');
+    }
+    setBusy(false);
+  };
+
+  const disablePush = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        await api.unsubscribePush(subscription.endpoint);
+        await subscription.unsubscribe();
+      }
+      setSubscribed(false);
+      setMessage('Push notifications are off for this device.');
+    } catch (error) {
+      setMessage(error.message || 'Could not turn off push notifications.');
+    }
+    setBusy(false);
+  };
+
+  const iosDevice = typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
+  return (
+    <section className="notification-settings" aria-labelledby="notification-settings-title">
+      <div className="notification-settings-heading">
+        <h3 id="notification-settings-title">Notifications</h3>
+        <p>Choose how KRAVE reaches you about messages, matches, and admin safety reports.</p>
+      </div>
+      <label className="notification-option">
+        <input type="checkbox" checked={preferences.inApp} onChange={(e) => savePreferences({ ...preferences, inApp: e.target.checked })} disabled={busy} />
+        <span><strong>In-app alerts</strong><small>Show live message and safety-report alerts while KRAVE is open. Match celebrations still appear when you make a match.</small></span>
+      </label>
+      <label className="notification-option">
+        <input type="checkbox" checked={subscribed} onChange={(e) => e.target.checked ? enablePush() : disablePush()} disabled={busy || !supported || !config?.enabled} />
+        <span><strong>Browser/device push</strong><small>{!supported ? 'Not supported by this browser.' : !config?.enabled ? 'Push setup is pending on the KRAVE server.' : 'Receive message, match, and (for admins) report alerts when KRAVE is in the background.'}</small></span>
+      </label>
+      <label className="notification-option">
+        <input type="checkbox" checked={preferences.email} onChange={(e) => savePreferences({ ...preferences, email: e.target.checked })} disabled={busy || !emailAvailable} />
+        <span><strong>Email notifications</strong><small>{emailAvailable ? 'Generic message, match, and (for admins) report alerts. Limited to one email per alert type every 15 minutes.' : 'Requires a verified email address and configured email delivery.'}</small></span>
+      </label>
+      {iosDevice && <small className="notification-settings-hint">On iPhone or iPad, add KRAVE to your Home Screen before enabling push.</small>}
+      {message && <small className="notification-settings-hint" role="status">{message}</small>}
+    </section>
+  );
+}
+
 // ---------------- Profile ----------------
-function ProfileScreen({ me, onUpdate, onLogout }) {
+function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange }) {
   const [legal, setLegal] = useState(null);
   const [maxPhotos, setMaxPhotos] = useState(6);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -1766,6 +1855,7 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
         </div>
       </div>
       <input ref={fileRef} type="file" accept="image/*" className="hidden-input" onChange={pickPhoto} />
+      <NotificationSettings onPreferencesChange={onNotificationPreferencesChange} />
       <div className="form">
         <label>Name<input value={form.name} onChange={(e) => set('name', e.target.value)} /></label>
         <div className="form-row">
@@ -1832,7 +1922,11 @@ function ProfileScreen({ me, onUpdate, onLogout }) {
 export default function App() {
   const [me, setMe] = useState(null);
   const [booting, setBooting] = useState(true);
-  const [tab, setTab] = useState(() => window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
+  const [tab, setTab] = useState(() => {
+    const requested = new URLSearchParams(window.location.search).get('tab');
+    if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile'].includes(requested)) return requested;
+    return window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover';
+  });
   const navigate = (next) => {
     setTab(next);
     const path = next === 'nearby' ? '/discover/nearby' : '/';
@@ -1842,12 +1936,33 @@ export default function App() {
   const [matches, setMatches] = useState([]);
   const [socket, setSocket] = useState(null);
   const [matchCelebration, setMatchCelebration] = useState(null);
+  const [toast, setToast] = useState(null);
+  const [notificationPrefs, setNotificationPrefs] = useState({ inApp: true, email: false });
+  const notificationPrefsRef = useRef(notificationPrefs);
+  notificationPrefsRef.current = notificationPrefs;
   const [sheetUser, setSheetUser] = useState(null);
   const [sheetBusy, setSheetBusy] = useState(false);
   const socketRef = useRef(null);
+  const toastTimerRef = useRef(null);
+  const lastToastRef = useRef({ type: '', at: 0 });
+  const chatWithRef = useRef(chatWith);
+  chatWithRef.current = chatWith;
+  const showToast = useCallback((item) => {
+    if (!notificationPrefsRef.current.inApp) return;
+    const now = Date.now();
+    if (item?.type && lastToastRef.current.type === item.type && now - lastToastRef.current.at < 3000) return;
+    lastToastRef.current = { type: item?.type || '', at: now };
+    setToast(item);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 6500);
+  }, []);
 
   useEffect(() => {
-    const onPopState = () => setTab(window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
+    const onPopState = () => {
+      const requested = new URLSearchParams(window.location.search).get('tab');
+      if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile'].includes(requested)) setTab(requested);
+      else setTab(window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
+    };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -1874,6 +1989,18 @@ export default function App() {
   }, [loadMatches]);
 
   useEffect(() => {
+    if (!me) {
+      setNotificationPrefs({ inApp: true, email: false });
+      return undefined;
+    }
+    let cancelled = false;
+    api.notificationPreferences().then((prefs) => {
+      if (!cancelled) setNotificationPrefs({ inApp: prefs.inApp, email: prefs.email });
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [me?.id]);
+
+  useEffect(() => {
     if (!me) return;
     let cancelled = false;
     (async () => {
@@ -1886,15 +2013,30 @@ export default function App() {
       });
       socketRef.current = s;
       setSocket(s);
-      s.on('message:new', () => loadMatches());
+      s.on('message:new', (message) => {
+        loadMatches();
+        const senderId = Number(message?.sender_id);
+        if (senderId && senderId !== Number(me.id) && Number(message?.conversationWith) !== Number(chatWithRef.current)) {
+          showToast({ type: 'message', title: 'New message', body: 'You have a new message on KRAVE.' });
+        }
+      });
       s.on('match:new', (user) => {
         setMatchCelebration(user);
         loadMatches();
         refreshMe();
       });
+      s.on('admin:report:new', (notification) => showToast(notification));
     })();
     return () => { cancelled = true; };
-  }, [me, loadMatches, refreshMe]);
+  }, [me, loadMatches, refreshMe, showToast]);
+
+  useEffect(() => {
+    const onServiceWorkerMessage = (event) => {
+      if (event.data?.type === 'push-notification' && event.data.notification) showToast(event.data.notification);
+    };
+    navigator.serviceWorker?.addEventListener('message', onServiceWorkerMessage);
+    return () => navigator.serviceWorker?.removeEventListener('message', onServiceWorkerMessage);
+  }, [showToast]);
 
   const handleAuth = async (token) => {
     setToken(token);
@@ -1945,6 +2087,15 @@ export default function App() {
   return (
     <div className="app-shell">
       <div className="app-column">
+        {toast && (
+          <div className="krave-toast" role="status" aria-live="polite">
+            <div><strong>{toast.title || 'KRAVE'}</strong><span>{toast.body || 'You have a new notification.'}</span></div>
+            <button type="button" onClick={() => { const destination = toast.type === 'admin-report' ? 'profile' : 'matches'; setToast(null); navigate(destination); }}>
+              {toast.type === 'admin-report' ? 'Review' : 'Open'}
+            </button>
+            <button type="button" className="krave-toast-dismiss" aria-label="Dismiss notification" onClick={() => setToast(null)}>×</button>
+          </div>
+        )}
         {sheetUser && (
           <ProfileSheet
             user={sheetUser}
@@ -1979,15 +2130,9 @@ export default function App() {
               {tab === 'discover' && <DiscoverScreen me={me} onOpenProfile={openProfile} onMatch={setMatchCelebration} />}
               {tab === 'search' && <SearchScreen me={me} onOpenProfile={openProfile} />}
               {tab === 'nearby' && <NearbyScreen me={me} onOpenProfile={openProfile} onGoProfile={() => navigate('profile')} />}
-              {tab === 'likes' && (
-                <LikesScreen
-                  onLikedBack={(res) => { if (res.matched && res.match) setMatchCelebration(res.match); refreshMe(); loadMatches(); }}
-                  onGoDiscover={() => navigate('discover')}
-                  onOpenProfile={openProfile}
-                />
-              )}
+              {tab === 'likes' && <LikesScreen onGoDiscover={() => navigate('discover')} />}
               {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} />}
-              {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} />}
+              {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} />}
             </main>
             <nav className="tabbar">
               <button className={tab === 'discover' ? 'active' : ''} onClick={() => navigate('discover')}>🧭<span>Discover</span></button>
