@@ -38,6 +38,9 @@ export default function AdminPanel({ onClose }) {
   const [photosFor, setPhotosFor] = useState(null);
   const [photos, setPhotos] = useState([]);
   const [photosLoading, setPhotosLoading] = useState(false);
+  const [editingUserId, setEditingUserId] = useState(null);
+  const [nameDraft, setNameDraft] = useState('');
+  const [bioDraft, setBioDraft] = useState('');
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -79,6 +82,38 @@ export default function AdminPanel({ onClose }) {
     try { setUsers(await api.adminUsers(query)); }
     catch (err) { setError(err.message || 'Could not search accounts.'); setUsers([]); }
     finally { setSearching(false); }
+  };
+
+  const startProfileTextEdit = (user) => {
+    setEditingUserId(user.id);
+    setNameDraft(user.name || '');
+    setBioDraft(user.bio || '');
+    setError('');
+    setNotice('');
+  };
+
+  const saveProfileText = async (user) => {
+    const name = nameDraft.trim();
+    const bio = bioDraft.trim();
+    if (!name || name.length > 60) {
+      setError('Display name must be between 1 and 60 characters.');
+      return;
+    }
+    if (bio.length > 1000) {
+      setError('Bio must be 1000 characters or fewer.');
+      return;
+    }
+    if (!window.confirm(`Save the edited display name and bio for ${user.name}? This change will be visible on their profile.`)) return;
+    setBusyKey(`profile-text:${user.id}`);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await api.adminUpdateUserProfileText(user.id, name, bio);
+      setUsers((current) => current.map((row) => row.id === user.id ? { ...row, name: updated.name, bio: updated.bio } : row));
+      setEditingUserId(null);
+      setNotice('Member display name and bio updated.');
+    } catch (err) { setError(err.message || 'Could not update this member’s profile text.'); }
+    finally { setBusyKey(''); }
   };
 
   const togglePhotos = async (userId) => {
@@ -280,11 +315,27 @@ export default function AdminPanel({ onClose }) {
                     </div>
                     {user.is_banned && <p className="moderation-ban-note">{user.ban_reason || 'Admin moderation action'}{user.ban_until ? ` · until ${formatDate(user.ban_until)}` : ' · permanent'}</p>}
                     <div className="moderation-actions">
+                      {!user.is_admin && <button className="btn-ghost" onClick={() => editingUserId === user.id ? setEditingUserId(null) : startProfileTextEdit(user)} disabled={busyKey === `profile-text:${user.id}`}>{editingUserId === user.id ? 'Cancel text edit' : 'Edit name/bio'}</button>}
                       <button className="btn-ghost" onClick={() => togglePhotos(user.id)} disabled={photosLoading}>{photosFor === user.id ? 'Hide photos' : 'Review photos'}</button>
                       {user.is_banned
                         ? <button className="moderation-success" onClick={() => liftSuspension(user)} disabled={busyKey === `unban:${user.id}`}>Lift suspension</button>
                         : <button className="moderation-danger" onClick={() => suspend(user, `Account moderation: ${searchedText}`)} disabled={busyKey === `suspend:${user.id}`}>{busyKey === `suspend:${user.id}` ? 'Applying…' : duration === 'permanent' ? 'Permanently ban' : 'Suspend account'}</button>}
                     </div>
+                    {editingUserId === user.id && (
+                      <div className="moderation-profile-editor">
+                        <p>Use this only to remove explicit or abusive wording; keep the member’s intended meaning where possible.</p>
+                        <label>Display name
+                          <input value={nameDraft} maxLength={60} onChange={(event) => setNameDraft(event.target.value)} />
+                        </label>
+                        <label>Bio
+                          <textarea value={bioDraft} maxLength={1000} rows={4} onChange={(event) => setBioDraft(event.target.value)} />
+                        </label>
+                        <div className="moderation-actions">
+                          <button className="moderation-primary" onClick={() => saveProfileText(user)} disabled={busyKey === `profile-text:${user.id}`}>{busyKey === `profile-text:${user.id}` ? 'Saving…' : 'Save name & bio'}</button>
+                          <button className="btn-ghost" onClick={() => setEditingUserId(null)} disabled={busyKey === `profile-text:${user.id}`}>Cancel</button>
+                        </div>
+                      </div>
+                    )}
                     {photosFor === user.id && <PhotoReview userId={user.id} photos={photos} loading={photosLoading} busyKey={busyKey} onRemove={removePhoto} />}
                   </article>
                 ))}
