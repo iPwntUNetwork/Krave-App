@@ -2354,14 +2354,14 @@ export default function App() {
               {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} />}
               {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} />}
             </main>
-            {!liveHostActive && <nav className="tabbar">
-              <button className={tab === 'discover' ? 'active' : ''} onClick={() => navigate('discover')}>🧭<span>Discover</span></button>
-              <button className={tab === 'live' ? 'active' : ''} onClick={() => navigate('live')}>🔴<span>Live</span></button>
-              <button className={tab === 'nearby' ? 'active' : ''} onClick={() => navigate('nearby')}>⌖<span>Nearby</span></button>
-              <button className={tab === 'search' ? 'active' : ''} onClick={() => navigate('search')}>🔍<span>Search</span></button>
-              <button className={tab === 'likes' ? 'active' : ''} onClick={() => navigate('likes')}>✧<span>Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
-              <button className={tab === 'matches' ? 'active' : ''} onClick={() => navigate('matches')}>◌<span>Chats{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
-              <button className={tab === 'profile' ? 'active' : ''} onClick={() => navigate('profile')}>○<span>Profile</span></button>
+            {!liveHostActive && <nav className="tabbar" aria-label="Main navigation">
+              <button className={tab === 'discover' ? 'active' : ''} onClick={() => navigate('discover')} aria-current={tab === 'discover' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">🧭</span><span className="tabbar-label">Discover</span></button>
+              <button className={tab === 'live' ? 'active' : ''} onClick={() => navigate('live')} aria-current={tab === 'live' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">🔴</span><span className="tabbar-label">Live</span></button>
+              <button className={tab === 'nearby' ? 'active' : ''} onClick={() => navigate('nearby')} aria-current={tab === 'nearby' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">⌖</span><span className="tabbar-label">Nearby</span></button>
+              <button className={tab === 'search' ? 'active' : ''} onClick={() => navigate('search')} aria-current={tab === 'search' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">🔍</span><span className="tabbar-label">Search</span></button>
+              <button className={tab === 'likes' ? 'active' : ''} onClick={() => navigate('likes')} aria-current={tab === 'likes' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">✧</span><span className="tabbar-label">Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
+              <button className={tab === 'matches' ? 'active' : ''} onClick={() => navigate('matches')} aria-current={tab === 'matches' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">◌</span><span className="tabbar-label">Chats{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
+              <button className={tab === 'profile' ? 'active' : ''} onClick={() => navigate('profile')} aria-current={tab === 'profile' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">○</span><span className="tabbar-label">Profile</span></button>
             </nav>}
           </>
         )}
