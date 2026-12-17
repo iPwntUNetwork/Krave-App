@@ -10,6 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const webPush = require('web-push');
+const { AccessToken, RoomServiceClient, TrackSource } = require('livekit-server-sdk');
 const {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -35,11 +36,36 @@ const GOOGLE_AUTH_ENABLED = process.env.GOOGLE_AUTH_ENABLED === 'true';
 const googleClient = GOOGLE_AUTH_ENABLED && GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 // Rolling 24-hour swipe allowance.
 const SWIPE_LIMIT = Math.max(1, parseInt(process.env.SWIPE_LIMIT || '25', 10) || 25);
-const LEGAL_VERSION = '2026-12-13.1';
+const LEGAL_VERSION = '2026-12-13.2';
 const BCRYPT_ROUNDS = 12;
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+const LIVEKIT_URL = String(process.env.LIVEKIT_URL || '').trim();
+const LIVEKIT_API_KEY = String(process.env.LIVEKIT_API_KEY || '').trim();
+const LIVEKIT_API_SECRET = String(process.env.LIVEKIT_API_SECRET || '').trim();
+let LIVEKIT_HTTP_URL = '';
+try {
+  const livekitUrl = new URL(LIVEKIT_URL);
+  if (livekitUrl.protocol === 'wss:') livekitUrl.protocol = 'https:';
+  else if (livekitUrl.protocol === 'ws:' && !IS_PROD) livekitUrl.protocol = 'http:';
+  if (['https:', 'http:'].includes(livekitUrl.protocol) && ['', '/'].includes(livekitUrl.pathname) && !livekitUrl.search && !livekitUrl.hash) {
+    LIVEKIT_HTTP_URL = livekitUrl.origin;
+  }
+} catch { /* absent or invalid config disables live */ }
+const LIVEKIT_ENABLED = Boolean(LIVEKIT_HTTP_URL && LIVEKIT_API_KEY && LIVEKIT_API_SECRET && (IS_PROD ? LIVEKIT_HTTP_URL.startsWith('https:') : true));
+const livekitRoomService = LIVEKIT_ENABLED ? new RoomServiceClient(LIVEKIT_HTTP_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET) : null;
+let liveRoomCacheAt = 0;
+let liveRoomCache = [];
+let liveReconcileInFlight = null;
+if (!LIVEKIT_ENABLED) console.info('[live] LiveKit is not configured; live broadcasts are disabled.');
+const livekitConnectSources = [];
+try {
+  const livekitOrigin = new URL(LIVEKIT_URL);
+  livekitConnectSources.push(livekitOrigin.origin);
+  livekitOrigin.protocol = livekitOrigin.protocol === 'wss:' ? 'https:' : livekitOrigin.protocol === 'ws:' ? 'http:' : livekitOrigin.protocol;
+  livekitConnectSources.push(livekitOrigin.origin);
+} catch { /* live is optional */ }
 if (PUSH_ENABLED) {
   webPush.setVapidDetails(process.env.VAPID_SUBJECT || 'https://kraveapp.date/support', VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 } else {
@@ -91,13 +117,15 @@ app.use(helmet({
       formAction: ["'self'"],
       frameAncestors: ["'self'"],
       imgSrc: ["'self'", 'data:', 'blob:', ...extraImageOrigins],
+      mediaSrc: ["'self'", 'blob:'],
+      workerSrc: ["'self'", 'blob:'],
       objectSrc: ["'none'"],
       scriptSrc: ["'self'", 'https://accounts.google.com'],
       scriptSrcAttr: ["'none'"],
       styleSrc: ["'self'", "'unsafe-inline'", 'https://accounts.google.com'],
       styleSrcAttr: ["'unsafe-inline'"],
       frameSrc: ["'self'", 'https://accounts.google.com'],
-      connectSrc: ["'self'", 'ws:', 'wss:', 'https://accounts.google.com'],
+      connectSrc: ["'self'", 'ws:', 'wss:', 'https://accounts.google.com', ...livekitConnectSources],
       upgradeInsecureRequests: IS_PROD ? [] : null,
     },
   },
@@ -107,7 +135,7 @@ app.use(helmet({
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
 }));
 app.use((req, res, next) => {
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), geolocation=(self)');
   next();
 });
 // CORS: same-origin by default; explicitly allow configured origins only.
@@ -163,6 +191,7 @@ const verificationEmailLimiter = rateLimit({
 });
 const supportLimiter = rateLimit({ windowMs: 60 * 60_000, max: 5, message: 'Too many support requests. Please try again later.' });
 const writeLimiter = rateLimit({ windowMs: 60_000, max: 120 });
+const liveStartLimiter = rateLimit({ windowMs: 10 * 60_000, max: 4, key: (req) => String((req.user && req.user.id) || req.ip), message: 'Too many live sessions started recently. Please wait before trying again.' });
 const messageLimiter = rateLimit({ windowMs: 60_000, max: 60, key: (req) => String((req.user && req.user.id) || req.ip), message: 'Too many messages — slow down.' });
 const reportLimiter = rateLimit({
   windowMs: 24 * 60 * 60_000,
@@ -347,6 +376,80 @@ function isoTime(v) {
   if (!v) return null;
   if (v instanceof Date) return v.toISOString();
   return String(v).replace(' ', 'T') + 'Z';
+}
+
+function liveTokenFor(session, user, host = false) {
+  const token = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
+    identity: `user-${user.id}`,
+    name: String(user.name || 'KRAVE member').slice(0, 60),
+    ttl: '2h',
+  });
+  token.addGrant({
+    roomJoin: true,
+    room: session.room_name,
+    canSubscribe: true,
+    canPublish: host,
+    canPublishSources: host ? [TrackSource.CAMERA, TrackSource.MICROPHONE] : [],
+    canPublishData: false,
+  });
+  return token.toJwt();
+}
+
+async function terminateLiveSession(sessionId) {
+  const session = await db.get("SELECT id, room_name FROM live_sessions WHERE id = ? AND status = 'live'", [sessionId]);
+  if (!session) return null;
+  if (livekitRoomService) await livekitRoomService.deleteRoom(session.room_name);
+  await db.run("UPDATE live_sessions SET status = 'ended', ended_at = datetime('now') WHERE id = ? AND status = 'live'", [session.id]);
+  return session;
+}
+
+async function disconnectLiveUser(userId) {
+  if (!livekitRoomService) return;
+  const hosted = await db.all("SELECT id FROM live_sessions WHERE host_id = ? AND status = 'live'", [userId]);
+  for (const session of hosted) {
+    try { await terminateLiveSession(session.id); }
+    catch (error) { console.warn('[live] Could not end suspended host broadcast:', error.message); }
+  }
+  const viewerRooms = await db.all("SELECT room_name FROM live_sessions WHERE host_id <> ? AND status = 'live'", [userId]);
+  await Promise.all(viewerRooms.map((room) => livekitRoomService.removeParticipant(room.room_name, `user-${userId}`).catch((error) => {
+    if (!/participant.*not found|not found/i.test(error.message || '')) console.warn('[live] Could not disconnect suspended viewer:', error.message);
+  })));
+}
+
+async function reconcileLiveSessions() {
+  if (!livekitRoomService) return [];
+  if (Date.now() - liveRoomCacheAt < 30_000) return liveRoomCache;
+  if (liveReconcileInFlight) return liveReconcileInFlight;
+  liveReconcileInFlight = (async () => {
+    const sessions = await db.all("SELECT id, host_id, room_name, started_at FROM live_sessions WHERE status = 'live'");
+    if (!sessions.length) return [];
+    const rooms = await livekitRoomService.listRooms(sessions.map((session) => session.room_name));
+    const activeRoomNames = new Set(rooms.map((room) => room.name));
+    const roomByName = new Map(rooms.map((room) => [room.name, room]));
+    for (const session of sessions) {
+      const startedAt = new Date(isoTime(session.started_at)).getTime();
+      if (!Number.isFinite(startedAt) || Date.now() - startedAt <= 90_000) continue;
+      if (!activeRoomNames.has(session.room_name)) {
+        await db.run("UPDATE live_sessions SET status = 'ended', ended_at = datetime('now') WHERE id = ? AND status = 'live'", [session.id]);
+        continue;
+      }
+      try {
+        const participants = await livekitRoomService.listParticipants(session.room_name);
+        if (!participants.some((participant) => participant.identity === `user-${session.host_id}`)) {
+          await livekitRoomService.deleteRoom(session.room_name).catch(() => {});
+          await db.run("UPDATE live_sessions SET status = 'ended', ended_at = datetime('now') WHERE id = ? AND status = 'live'", [session.id]);
+          activeRoomNames.delete(session.room_name);
+          roomByName.delete(session.room_name);
+        }
+      } catch (error) { console.warn('[live] Could not verify broadcast host presence:', error.message); }
+    }
+    return rooms.filter((room) => activeRoomNames.has(room.name));
+  })();
+  try {
+    liveRoomCache = await liveReconcileInFlight;
+    liveRoomCacheAt = Date.now();
+    return liveRoomCache;
+  } finally { liveReconcileInFlight = null; }
 }
 
 async function publicUser(u, opts = {}) {
@@ -1058,6 +1161,7 @@ app.post('/api/logout', (req, res) => {
 app.delete('/api/me', auth, ah(async (req, res) => {
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
+  await disconnectLiveUser(me.id);
   const photos = await db.all('SELECT url FROM photos WHERE user_id = ?', [me.id]).catch(() => []);
   const privatePhotos = await db.all('SELECT storage_key FROM private_photos WHERE user_id = ?', [me.id]).catch(() => []);
   const messageImages = await db.all('SELECT DISTINCT image_key FROM messages WHERE (sender_id = ? OR receiver_id = ?) AND image_key IS NOT NULL', [me.id, me.id]).catch(() => []);
@@ -1208,6 +1312,7 @@ app.post('/api/admin/users/:id/ban', adminAuth, ah(async (req, res) => {
     'UPDATE users SET is_banned = 1, ban_until = ?, ban_reason = ?, ban_set_by = ?, session_version = session_version + 1 WHERE id = ?',
     [banUntil, banReason, req.adminUser.id, id]
   );
+  await disconnectLiveUser(id);
   io.in(`user:${id}`).disconnectSockets(true);
   res.json({ ok: true, is_banned: true, ban_until: banUntil, ban_reason: banReason });
 }));
@@ -1307,8 +1412,126 @@ app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
   // only outside production and is enabled in the frontend from this flag.
-  res.json({ previewAuthFallback: !IS_PROD, demoEnabled: DEMO_AUTH_ENABLED, maxPhotos: MAX_PHOTOS, privateMediaEnabled: storage.privateMediaEnabled(), googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '' });
+  res.json({ previewAuthFallback: !IS_PROD, demoEnabled: DEMO_AUTH_ENABLED, maxPhotos: MAX_PHOTOS, privateMediaEnabled: storage.privateMediaEnabled(), googleClientId: GOOGLE_AUTH_ENABLED ? GOOGLE_CLIENT_ID : '', liveEnabled: LIVEKIT_ENABLED });
 });
+
+app.get('/api/live/sessions', auth, ah(async (req, res) => {
+  if (!LIVEKIT_ENABLED) return res.json({ enabled: false, sessions: [] });
+  let liveRooms = [];
+  try { liveRooms = await reconcileLiveSessions(); }
+  catch (error) { console.warn('[live] Could not refresh room state:', error.message); }
+  const roomByName = new Map(liveRooms.map((room) => [room.name, room]));
+  const rows = await db.all(
+    `SELECT s.id, s.host_id, s.room_name, s.title, s.started_at, u.name AS host_name
+     FROM live_sessions s JOIN users u ON u.id = s.host_id
+     WHERE s.status = 'live' AND s.host_id <> ? AND u.is_hidden_from_discover = 0 AND u.is_banned = 0
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks b
+         WHERE (b.blocker_id = ? AND b.blocked_id = s.host_id)
+            OR (b.blocker_id = s.host_id AND b.blocked_id = ?)
+       )
+     ORDER BY s.started_at DESC LIMIT 50`,
+    [req.user.id, req.user.id, req.user.id]
+  );
+  res.json({ enabled: true, sessions: rows.map((row) => ({
+    id: row.id,
+    hostId: row.host_id,
+    hostName: row.host_name,
+    title: row.title,
+    startedAt: isoTime(row.started_at),
+    viewerCount: Math.max(0, Number(roomByName.get(row.room_name)?.numParticipants || 1) - 1),
+  })) });
+}));
+
+app.post('/api/live/start', auth, liveStartLimiter, ah(async (req, res) => {
+  if (!LIVEKIT_ENABLED) return res.status(503).json({ error: 'Live streaming is not configured yet' });
+  const title = String(req.body?.title || '').trim();
+  if (req.body?.consent !== true) return res.status(400).json({ error: 'Confirm the live broadcast safety notice before going live' });
+  if (title.length > 80) return res.status(400).json({ error: 'Live title must be 80 characters or fewer' });
+  const existing = await db.get("SELECT id FROM live_sessions WHERE host_id = ? AND status = 'live'", [req.user.id]);
+  if (existing) return res.status(409).json({ error: 'You already have a live session. End it before starting another.' });
+  const host = await db.get('SELECT id, name FROM users WHERE id = ?', [req.user.id]);
+  if (!host) return res.status(404).json({ error: 'Account not found' });
+  const id = crypto.randomUUID();
+  const roomName = `krave-live-${id}`;
+  try {
+    await livekitRoomService.createRoom({
+      name: roomName,
+      emptyTimeout: 90,
+      departureTimeout: 45,
+      maxParticipants: 100,
+      metadata: JSON.stringify({ kind: 'krave-host-broadcast', sessionId: id }),
+    });
+    await db.run('INSERT INTO live_sessions (id, host_id, room_name, title) VALUES (?, ?, ?, ?)', [id, host.id, roomName, title]);
+    const session = { id, room_name: roomName };
+    const token = await liveTokenFor(session, host, true);
+    res.status(201).json({ id, title, hostId: host.id, hostName: host.name, startedAt: new Date().toISOString(), livekitUrl: LIVEKIT_URL, token, role: 'host' });
+  } catch (error) {
+    await db.run("UPDATE live_sessions SET status = 'ended', ended_at = datetime('now') WHERE id = ? AND status = 'live'", [id]).catch(() => {});
+    await livekitRoomService.deleteRoom(roomName).catch(() => {});
+    throw error;
+  }
+}));
+
+app.post('/api/live/:id/join', auth, writeLimiter, ah(async (req, res) => {
+  if (!LIVEKIT_ENABLED) return res.status(503).json({ error: 'Live streaming is not configured yet' });
+  const id = String(req.params.id || '');
+  const session = await db.get(
+    `SELECT s.id, s.host_id, s.room_name, s.title, s.started_at, u.name AS host_name, u.is_hidden_from_discover
+     FROM live_sessions s JOIN users u ON u.id = s.host_id
+     WHERE s.id = ? AND s.status = 'live' AND u.is_banned = 0`,
+    [id]
+  );
+  if (!session || (Number(session.host_id) !== Number(req.user.id) && Number(session.is_hidden_from_discover))) {
+    return res.status(404).json({ error: 'This live session is no longer available' });
+  }
+  if (Number(session.host_id) !== Number(req.user.id)) {
+    const blocked = await db.get('SELECT id FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)', [req.user.id, session.host_id, session.host_id, req.user.id]);
+    if (blocked) return res.status(404).json({ error: 'This live session is no longer available' });
+  }
+  const isHost = Number(session.host_id) === Number(req.user.id);
+  const token = await liveTokenFor(session, { id: req.user.id, name: isHost ? session.host_name : 'KRAVE viewer' }, isHost);
+  res.json({ id: session.id, title: session.title, hostId: session.host_id, hostName: session.host_name, startedAt: isoTime(session.started_at), livekitUrl: LIVEKIT_URL, token, role: isHost ? 'host' : 'viewer' });
+}));
+
+app.post('/api/live/:id/end', auth, writeLimiter, ah(async (req, res) => {
+  const id = String(req.params.id || '');
+  const session = await db.get("SELECT id, host_id FROM live_sessions WHERE id = ? AND status = 'live'", [id]);
+  if (!session) return res.status(404).json({ error: 'Live session not found' });
+  if (Number(session.host_id) !== Number(req.user.id)) return res.status(403).json({ error: 'Only the host can end this live session' });
+  await terminateLiveSession(id);
+  res.json({ ok: true });
+}));
+
+app.post('/api/live/:id/report', auth, reportLimiter, writeLimiter, ah(async (req, res) => {
+  const id = String(req.params.id || '');
+  const { reason, details } = req.body || {};
+  if (!['nudity', 'harassment', 'underage', 'dangerous', 'other'].includes(reason)) return res.status(400).json({ error: 'Choose a report reason' });
+  const session = await db.get('SELECT id, host_id, title FROM live_sessions WHERE id = ?', [id]);
+  if (!session || Number(session.host_id) === Number(req.user.id)) return res.status(404).json({ error: 'Live session not found' });
+  const duplicate = await db.get("SELECT id FROM reports WHERE reporter_id = ? AND reported_id = ? AND created_at > datetime('now', '-24 hours')", [req.user.id, session.host_id]);
+  if (duplicate) return res.json({ ok: true, duplicate: true });
+  const reportDetails = `Live session ${id}${session.title ? ` (“${session.title}”)` : ''}. ${String(details || '').trim()}`.slice(0, 1000);
+  await db.run('INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?, ?, ?, ?)', [req.user.id, session.host_id, `Live stream: ${reason}`, reportDetails]);
+  void notifyAdminsOfReport().catch((error) => console.warn('[notify] Could not alert admins about live report:', error.message));
+  res.json({ ok: true });
+}));
+
+app.get('/api/admin/live', adminAuth, ah(async (req, res) => {
+  try { await reconcileLiveSessions(); }
+  catch (error) { console.warn('[live] Could not refresh admin room state:', error.message); }
+  const rows = await db.all(
+    `SELECT s.id, s.title, s.started_at, u.id AS host_id, u.name AS host_name, u.email AS host_email
+     FROM live_sessions s JOIN users u ON u.id = s.host_id WHERE s.status = 'live' ORDER BY s.started_at DESC`
+  );
+  res.json(rows.map((row) => ({ ...row, started_at: isoTime(row.started_at) })));
+}));
+
+app.post('/api/admin/live/:id/end', adminAuth, ah(async (req, res) => {
+  const ended = await terminateLiveSession(String(req.params.id || ''));
+  if (!ended) return res.status(404).json({ error: 'Live session not found or already ended' });
+  res.json({ ok: true });
+}));
 
 app.get('/api/health', ah(async (req, res) => {
   let dbOk = true;
