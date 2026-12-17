@@ -13,7 +13,7 @@ Email notifications use the already configured `RESEND_API_KEY` and verified `EM
 
    ```bash
    cd ~/krave
-   docker compose exec -T app node -e "console.log(JSON.stringify(require('web-push').generateVAPIDKeys(), null, 2))"
+   docker compose exec -T -w /app/server app node -e "console.log(JSON.stringify(require('web-push').generateVAPIDKeys(), null, 2))"
    ```
 
 3. Copy the displayed `publicKey` and `privateKey` directly into the VPS `.env` as `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY`. Set `VAPID_SUBJECT=https://kraveapp.date/support` (the app’s public support page). Never share or commit the private key. Keep this pair stable; changing it means each browser/device must subscribe again.

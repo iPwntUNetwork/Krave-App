@@ -171,16 +171,31 @@ const LEGAL = {
   },
 };
 
-function LegalScreen({ kind, onBack }) {
+function LegalScreen({ kind, onBack, publicPage = false }) {
   const doc = LEGAL[kind] || LEGAL.terms;
+  const Title = publicPage ? 'h1' : 'h2';
+  const SectionTitle = publicPage ? 'h2' : 'h3';
+  useEffect(() => {
+    if (!publicPage) return undefined;
+    const previousTitle = document.title;
+    document.title = `${doc.title} | KRAVE App`;
+    return () => { document.title = previousTitle; };
+  }, [doc.title, publicPage]);
   return (
-    <div className="legal-screen">
-      <div className="legal-card">
-        <button className="btn-ghost" onClick={onBack}>← Back</button>
-        <h2>{doc.title}</h2>
+    <div className={`legal-screen${publicPage ? ' public-legal-screen' : ''}`}>
+      <div className={`legal-card${publicPage ? ' public-legal-card' : ''}`}>
+        {publicPage ? (
+          <nav className="public-legal-nav" aria-label="KRAVE legal pages">
+            <a href="/">KRAVE App</a>
+            <a href="/terms">Terms of Service</a>
+            <a href="/privacy">Privacy Policy</a>
+            <a href="/support">Contact &amp; privacy requests</a>
+          </nav>
+        ) : <button className="btn-ghost" onClick={onBack}>← Back</button>}
+        <Title>{doc.title}</Title>
         {doc.sections.map((section) => (
           <section className="legal-section" key={section.heading}>
-            <h3>{section.heading}</h3>
+            <SectionTitle>{section.heading}</SectionTitle>
             <p>{section.text}</p>
           </section>
         ))}
@@ -2109,8 +2124,9 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
 
 // ---------------- App root ----------------
 export default function App() {
+  const publicLegalKind = window.location.pathname === '/privacy' ? 'privacy' : window.location.pathname === '/terms' ? 'terms' : null;
   const [me, setMe] = useState(null);
-  const [booting, setBooting] = useState(true);
+  const [booting, setBooting] = useState(!publicLegalKind);
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
     if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile'].includes(requested)) return requested;
@@ -2169,13 +2185,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (publicLegalKind) return undefined;
     // The session cookie may still be valid after a reload even though the
     // in-memory token is gone, so always ask the server who we are.
     api.me()
       .then((m) => { setMe(m); loadMatches(); })
       .catch(() => setToken(null))
       .finally(() => setBooting(false));
-  }, [loadMatches]);
+    return undefined;
+  }, [loadMatches, publicLegalKind]);
 
   useEffect(() => {
     if (!me) {
@@ -2265,6 +2283,7 @@ export default function App() {
   const openProfile = (user, source = 'search') => setSheetUser({ ...user, _source: source });
   const closeChat = () => { setChatWith(null); loadMatches(); };
 
+  if (publicLegalKind) return <LegalScreen kind={publicLegalKind} publicPage />;
   if (booting) return <div className="boot">Loading KRAVE…</div>;
   if (!me) return <AuthScreen onAuth={handleAuth} />;
   if (window.location.pathname === '/support') {

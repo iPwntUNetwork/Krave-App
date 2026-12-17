@@ -1883,3 +1883,11 @@ body { background: #0d0f0c; color: var(--text); }
 }
 .message-quota-note.exhausted { color: #dec89a; background: rgba(196, 170, 120, .07); }
 .chat-input input:disabled { opacity: .55; cursor: not-allowed; }
+
+/* Public legal pages linked from Google OAuth branding and the app footer. */
+.public-legal-screen { align-items: flex-start; }
+.public-legal-card { max-width: 820px; max-height: none; overflow: visible; margin: 24px auto; }
+.public-legal-card h1 { margin: 16px 0 24px; font-size: clamp(26px, 5vw, 38px); }
+.public-legal-card .legal-section h2 { margin: 22px 0 6px; font-size: 17px; }
+.public-legal-nav { display: flex; flex-wrap: wrap; gap: 10px 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
+.public-legal-nav a { color: var(--primary); font-size: 14px; }
