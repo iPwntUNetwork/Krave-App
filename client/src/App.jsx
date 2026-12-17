@@ -327,13 +327,15 @@ function GoogleButton({ clientId, onCredential }) {
         auto_select: false,
         cancel_on_tap_outside: true,
       });
+      const availableWidth = Math.floor(holder.current.getBoundingClientRect().width);
+      const buttonWidth = Math.max(120, Math.min(320, availableWidth));
       window.google.accounts.id.renderButton(holder.current, {
         type: 'standard',
         theme: 'outline',
         size: 'large',
         text: 'continue_with',
         shape: 'pill',
-        width: 320,
+        width: buttonWidth,
       });
       return true;
     };
