@@ -28,7 +28,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 - [x] **Public landing page:** Logged-out visitors see the KRAVE pitch, app overview and install guidance; share metadata is present.
 - [~] **Domain and sharing:** Caddy and `APP_URL` are configured for `kraveapp.date`. **Operator check:** point Cloudflare DNS to the VPS and verify HTTPS/Full (strict); configure `images.kraveapp.date` as the R2 bucket custom domain.
 - [~] **R2 storage/CDN:** Code uploads/deletes photos in R2 and returns public custom-domain URLs; static hashed assets have long-lived cache headers. **Operator check:** create the bucket/token/custom domain, set R2 variables, and test live upload, CDN delivery, deletion/cache expiry, and content/cache headers.
-- [~] **PWA:** 192/512 icons, Apple touch icon, manifest, service worker and iOS metadata are present. **Operator check:** install and exercise it on real iOS and Android devices.
+- [~] **PWA & notifications:** 192/512 icons, Apple touch icon, manifest, service worker and iOS metadata are present. In-app, browser-push, and opt-in email channels for message/match/admin-report alerts are implemented. **Operator check:** configure stable VAPID keys, test email settings, then install and exercise push on real Android and iOS devices.
 - [~] **Self-hosted deployment:** Docker image bundles PostgreSQL; Compose runs the app with persistent `/data` and Caddy; the app port is not publicly exposed. **Operator action:** provision and deploy to a Linux VPS, then run production smoke checks. No VPS/DNS/live deployment has been completed here.
 - [~] **Monitoring:** Compose health-checks the app and `/api/health` reports database/storage; Caddy access logs and app warnings/errors go to container logs. **Operator action:** set up an external uptime alert for `https://kraveapp.date/api/health` after DNS/TLS deployment.
 - [x] **Security headers and CORS:** Helmet/CSP and security headers are configured; cross-origin access is disabled unless explicitly allowlisted. Production auth does not use URL-token fallback. **Operator check:** verify headers and same-origin app/socket behavior on the deployed domain.
@@ -36,7 +36,7 @@ Status key: **[x]** implemented and checked in code; **[~]** partially complete;
 
 ## P2 — Follow-up / scale
 
-- [ ] Push notifications and multi-instance Socket.IO/Redis if scaling beyond one app instance.
+- [~] **Notifications:** In-app, opt-in email, and browser push for messages, matches, and admin safety reports are implemented; verify email preferences and configure VAPID keys and test delivery on real devices. Add Socket.IO/Redis only when scaling beyond one app instance.
 - [ ] Photo verification and automated NSFW screening.
 - [ ] Photo EXIF stripping and automated NSFW screening (R2 CDN storage is in the launch implementation).
 - [ ] SQL-side discovery/search filtering and pagination for larger user counts.

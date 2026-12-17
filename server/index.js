@@ -9,6 +9,7 @@ const { OAuth2Client } = require('google-auth-library');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const webPush = require('web-push');
 const db = require('./db');
 const storage = require('./storage');
 
@@ -30,6 +31,14 @@ const googleClient = GOOGLE_AUTH_ENABLED && GOOGLE_CLIENT_ID ? new OAuth2Client(
 const SWIPE_LIMIT = Math.max(1, parseInt(process.env.SWIPE_LIMIT || '25', 10) || 25);
 const LEGAL_VERSION = '2026-12-13';
 const BCRYPT_ROUNDS = 12;
+const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
+const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
+const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+if (PUSH_ENABLED) {
+  webPush.setVapidDetails(process.env.VAPID_SUBJECT || 'https://kraveapp.date/support', VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+} else {
+  console.warn('[push] VAPID keys are not configured; browser push notifications are disabled.');
+}
 
 // Password recovery is a launch-critical production feature. Fail fast rather
 // than silently accepting requests when no delivery provider/sender is set.
@@ -359,6 +368,77 @@ function isAdminUser(userRow) {
   if (userRow.is_admin) return true;
   const admins = (process.env.ADMIN_EMAILS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
   return admins.includes(String(userRow.email || '').toLowerCase());
+}
+
+async function getNotificationPreferences(userId) {
+  await db.run('INSERT INTO notification_preferences (user_id) VALUES (?) ON CONFLICT(user_id) DO NOTHING', [userId]);
+  return db.get('SELECT in_app, push, email FROM notification_preferences WHERE user_id = ?', [userId]);
+}
+
+async function sendPushToUser(userId, payload) {
+  if (!PUSH_ENABLED) return;
+  try {
+    const subscriptions = await db.all('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = ?', [userId]);
+    await Promise.all(subscriptions.map(async (row) => {
+      try {
+        await webPush.sendNotification({ endpoint: row.endpoint, keys: { p256dh: row.p256dh, auth: row.auth } }, JSON.stringify(payload), { TTL: 3600 });
+      } catch (error) {
+        if (error.statusCode === 404 || error.statusCode === 410) {
+          await db.run('DELETE FROM push_subscriptions WHERE endpoint = ?', [row.endpoint]).catch(() => {});
+        } else {
+          console.warn(`[push] Delivery failed for user ${userId}: HTTP ${error.statusCode || 'unknown'}`);
+        }
+      }
+    }));
+  } catch (error) {
+    console.warn('[push] Could not load notification subscriptions:', error.message);
+  }
+}
+
+async function sendEmailNotification(userId, eventType, notification) {
+  if (!process.env.RESEND_API_KEY) return;
+  try {
+    const prefs = await db.get('SELECT email FROM notification_preferences WHERE user_id = ?', [userId]);
+    if (Number(prefs?.email) !== 1) return;
+    const user = await db.get('SELECT email, email_verified_at FROM users WHERE id = ?', [userId]);
+    if (!user?.email || !user.email_verified_at) return;
+    const previous = await db.get('SELECT last_sent_at FROM notification_email_log WHERE user_id = ? AND event_type = ?', [userId, eventType]);
+    if (previous?.last_sent_at && Date.now() - new Date(isoTime(previous.last_sent_at)).getTime() < 15 * 60_000) return;
+    await db.run(
+      `INSERT INTO notification_email_log (user_id, event_type, last_sent_at) VALUES (?, ?, datetime('now'))
+       ON CONFLICT(user_id, event_type) DO UPDATE SET last_sent_at = excluded.last_sent_at`,
+      [userId, eventType]
+    );
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: process.env.EMAIL_FROM || 'KRAVE <noreply@localhost>',
+        to: [user.email],
+        subject: `KRAVE: ${notification.title}`,
+        text: `${notification.body}\n\nOpen KRAVE: ${process.env.APP_URL || 'https://kraveapp.date'}/?tab=profile\n\nManage notification preferences in Profile.`,
+      }),
+    });
+    if (!response.ok) console.warn(`[email-notification] Resend returned HTTP ${response.status}`);
+  } catch (error) {
+    console.warn('[email-notification] Delivery failed:', error.message);
+  }
+}
+
+async function deliverUserNotification(userId, eventType, notification) {
+  const prefs = await db.get('SELECT push, email FROM notification_preferences WHERE user_id = ?', [userId]);
+  if (Number(prefs?.push) === 1) void sendPushToUser(userId, notification);
+  if (Number(prefs?.email) === 1) void sendEmailNotification(userId, eventType, notification);
+}
+
+async function notifyAdminsOfReport() {
+  const users = await db.all('SELECT id, email, is_admin FROM users');
+  const admins = users.filter(isAdminUser);
+  const notification = { type: 'admin-report', title: 'New safety report', body: 'A member report needs review.', url: '/?tab=profile' };
+  for (const admin of admins) {
+    io.to(`user:${admin.id}`).emit('admin:report:new', notification);
+    void deliverUserNotification(admin.id, 'report', notification);
+  }
 }
 
 // "Show me" is a mutual preference: people only appear to viewers whose gender
@@ -927,6 +1007,85 @@ app.post('/api/admin/users/:id/unban', adminAuth, ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+app.get('/api/notification-preferences', auth, ah(async (req, res) => {
+  const prefs = await getNotificationPreferences(req.user.id);
+  const user = await db.get('SELECT email_verified_at FROM users WHERE id = ?', [req.user.id]);
+  const subscriptions = await db.get('SELECT COUNT(*) AS c FROM push_subscriptions WHERE user_id = ?', [req.user.id]);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    inApp: Number(prefs.in_app) === 1,
+    push: Number(prefs.push) === 1,
+    email: Number(prefs.email) === 1,
+    pushAvailable: PUSH_ENABLED,
+    pushSubscribed: Number(subscriptions.c) > 0,
+    emailAvailable: Boolean(process.env.RESEND_API_KEY && user?.email_verified_at),
+  });
+}));
+
+app.put('/api/notification-preferences', auth, writeLimiter, ah(async (req, res) => {
+  const { inApp, email } = req.body || {};
+  if (typeof inApp !== 'boolean' || typeof email !== 'boolean') {
+    return res.status(400).json({ error: 'Choose whether in-app and email notifications are enabled' });
+  }
+  if (email) {
+    const user = await db.get('SELECT email_verified_at FROM users WHERE id = ?', [req.user.id]);
+    if (!process.env.RESEND_API_KEY || !user?.email_verified_at) {
+      return res.status(400).json({ error: 'Email notifications require a verified email address and configured mail delivery' });
+    }
+  }
+  await getNotificationPreferences(req.user.id);
+  await db.run("UPDATE notification_preferences SET in_app = ?, email = ?, updated_at = datetime('now') WHERE user_id = ?", [inApp ? 1 : 0, email ? 1 : 0, req.user.id]);
+  const prefs = await getNotificationPreferences(req.user.id);
+  res.json({ inApp: Number(prefs.in_app) === 1, email: Number(prefs.email) === 1 });
+}));
+
+app.get('/api/push/config', auth, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ enabled: PUSH_ENABLED, publicKey: PUSH_ENABLED ? VAPID_PUBLIC_KEY : '' });
+});
+
+app.get('/api/push/status', auth, ah(async (req, res) => {
+  const row = await db.get('SELECT COUNT(*) AS c FROM push_subscriptions WHERE user_id = ?', [req.user.id]);
+  res.json({ enabled: PUSH_ENABLED, subscribed: Number(row.c) > 0 });
+}));
+
+app.post('/api/push/subscribe', auth, writeLimiter, ah(async (req, res) => {
+  if (!PUSH_ENABLED) return res.status(503).json({ error: 'Browser push is not configured yet' });
+  const subscription = req.body || {};
+  const endpoint = typeof subscription.endpoint === 'string' ? subscription.endpoint : '';
+  const p256dh = subscription.keys?.p256dh;
+  const authKey = subscription.keys?.auth;
+  let parsed;
+  try { parsed = new URL(endpoint); } catch { return res.status(400).json({ error: 'Invalid push subscription' }); }
+  const host = parsed.hostname.toLowerCase();
+  const allowedHost = host === 'fcm.googleapis.com'
+    || host === 'updates.push.services.mozilla.com'
+    || host === 'web.push.apple.com'
+    || host === 'notify.windows.com'
+    || host.endsWith('.notify.windows.com');
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || !allowedHost || typeof p256dh !== 'string' || typeof authKey !== 'string' || endpoint.length > 2048 || p256dh.length > 256 || authKey.length > 256) {
+    return res.status(400).json({ error: 'Invalid push subscription' });
+  }
+  await db.run(
+    `INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth) VALUES (?, ?, ?, ?)
+     ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth`,
+    [endpoint, req.user.id, p256dh, authKey]
+  );
+  await getNotificationPreferences(req.user.id);
+  await db.run("UPDATE notification_preferences SET push = 1, updated_at = datetime('now') WHERE user_id = ?", [req.user.id]);
+  res.json({ ok: true });
+}));
+
+app.delete('/api/push/subscribe', auth, writeLimiter, ah(async (req, res) => {
+  const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint : '';
+  if (!endpoint) return res.status(400).json({ error: 'Push endpoint is required' });
+  await db.run('DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?', [endpoint, req.user.id]);
+  const remaining = await db.get('SELECT COUNT(*) AS c FROM push_subscriptions WHERE user_id = ?', [req.user.id]);
+  await getNotificationPreferences(req.user.id);
+  await db.run("UPDATE notification_preferences SET push = ?, updated_at = datetime('now') WHERE user_id = ?", [Number(remaining.c) > 0 ? 1 : 0, req.user.id]);
+  res.json({ ok: true });
+}));
+
 app.get('/api/runtime-config', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   // Preview proxies may remove Authorization/cookies. URL-token auth is allowed
@@ -947,8 +1106,16 @@ app.get('/api/me', auth, ah(async (req, res) => {
   const incoming = await db.get(
     `SELECT COUNT(*) AS c FROM likes l
      WHERE l.to_user = ? AND l.type = 'like'
-     AND NOT EXISTS (SELECT 1 FROM likes WHERE from_user = ? AND to_user = l.from_user)`,
-    [me.id, me.id]
+       AND NOT EXISTS (
+         SELECT 1 FROM likes own
+         WHERE own.from_user = ? AND own.to_user = l.from_user AND own.type = 'like'
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks b
+         WHERE (b.blocker_id = ? AND b.blocked_id = l.from_user)
+            OR (b.blocker_id = l.from_user AND b.blocked_id = ?)
+       )`,
+    [me.id, me.id, me.id, me.id]
   );
   const swipes = await swipeQuota(me.id);
   const unmatchedMessages = await unmatchedMessageQuota(me.id);
@@ -1251,6 +1418,7 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   if (matched) {
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     io.to(`user:${target.id}`).emit('match:new', await publicUser(me, { isMatch: true }));
+    void deliverUserNotification(target.id, 'match', { type: 'match', title: 'It’s a match!', body: 'You have a new match on KRAVE.', url: '/?tab=matches' });
   }
   res.json({ matched, match: matched ? await publicUser(target, { isMatch: true }) : null, swipes: await swipeQuota(req.user.id) });
 }));
@@ -1339,6 +1507,7 @@ app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (
   if (result.status) return res.status(result.status).json({ error: result.error, code: result.code, unmatched_messages: result.quota });
   const payload = { ...result.message, created_at: isoTime(result.message.created_at) };
   io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
+  void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
   res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
 }));
 
@@ -1503,23 +1672,24 @@ app.get('/api/interests', auth, ah(async (req, res) => {
 
 // ---------- who liked me ----------
 app.get('/api/likes', auth, ah(async (req, res) => {
-  const blocked = await blockedIds(req.user.id);
-  const rows = await db.all(
-    `SELECT u.*, l.created_at AS liked_at, l.type AS like_type
-     FROM likes l JOIN users u ON u.id = l.from_user
+  // Likes are a future premium feature. Until entitlements exist, expose only
+  // the total count; never send liker IDs, names, photos, or profile data.
+  const result = await db.get(
+    `SELECT COUNT(*) AS count
+     FROM likes l
      WHERE l.to_user = ? AND l.type = 'like'
-       AND l.from_user NOT IN (
-         SELECT to_user FROM likes WHERE from_user = ? AND type = 'like'
+       AND NOT EXISTS (
+         SELECT 1 FROM likes own
+         WHERE own.from_user = ? AND own.to_user = l.from_user AND own.type = 'like'
        )
-     ORDER BY l.created_at DESC`,
-    [req.user.id, req.user.id]
+       AND NOT EXISTS (
+         SELECT 1 FROM blocks b
+         WHERE (b.blocker_id = ? AND b.blocked_id = l.from_user)
+            OR (b.blocker_id = l.from_user AND b.blocked_id = ?)
+       )`,
+    [req.user.id, req.user.id, req.user.id, req.user.id]
   );
-  const out = [];
-  for (const u of rows) {
-    if (blocked.has(u.id)) continue;
-    out.push({ ...(await publicUser(u)), liked_at: isoTime(u.liked_at) });
-  }
-  res.json(out);
+  res.json({ count: Number(result.count) || 0 });
 }));
 
 app.post('/api/unlike', auth, writeLimiter, ah(async (req, res) => {
@@ -1555,6 +1725,7 @@ app.post('/api/report', auth, reportLimiter, writeLimiter, ah(async (req, res) =
   await db.run('INSERT INTO reports (reporter_id, reported_id, reason, details) VALUES (?, ?, ?, ?)', [
     req.user.id, target, String(reason).slice(0, 100), String(details || '').slice(0, 1000),
   ]);
+  void notifyAdminsOfReport().catch((error) => console.warn('[notify] Could not alert admins about report:', error.message));
   res.json({ ok: true });
 }));
 
@@ -1663,6 +1834,7 @@ io.on('connection', async (socket) => {
       const payload = { ...result.message, created_at: isoTime(result.message.created_at) };
       io.to(`user:${targetId}`).emit('message:new', { ...payload, conversationWith: socket.user.id });
       socket.emit('message:new', { ...payload, conversationWith: targetId });
+      void deliverUserNotification(targetId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
       reply({ ok: true, is_match: result.matched, unmatched_messages: result.quota });
     } catch (e) {
       console.error('socket message failed:', e.message);

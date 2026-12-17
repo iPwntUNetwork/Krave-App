@@ -33,6 +33,9 @@ services:
       APP_URL: ${APP_URL:-https://kraveapp.date}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-KRAVE <noreply@localhost>}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-https://kraveapp.date/support}
     expose:
       - "3000"
     volumes:
