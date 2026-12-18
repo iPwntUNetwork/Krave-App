@@ -135,6 +135,7 @@ export const api = {
   adminReports: () => req('/admin/reports'),
   adminResolveReport: (id) => req(`/admin/reports/${id}/resolve`, { method: 'POST' }),
   adminUsers: (query) => req(`/admin/users?q=${encodeURIComponent(query)}`),
+  adminAllUsers: (page = 1, limit = 50) => req(`/admin/users/all?page=${page}&limit=${limit}`),
   adminUpdateUserProfileText: (id, name, bio) => req(`/admin/users/${id}/profile-text`, { method: 'PATCH', body: JSON.stringify({ name, bio }) }),
   adminUserPhotos: (id) => req(`/admin/users/${id}/photos`),
   adminDeleteUserPhoto: (userId, photoId) => req(`/admin/users/${userId}/photos/${photoId}`, { method: 'DELETE' }),

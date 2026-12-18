@@ -36,6 +36,10 @@ export default function AdminPanel({ onClose }) {
   const [searchedText, setSearchedText] = useState('');
   const [users, setUsers] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directoryMode, setDirectoryMode] = useState(false);
+  const [directoryPage, setDirectoryPage] = useState(0);
+  const [directoryTotal, setDirectoryTotal] = useState(0);
   const [photosFor, setPhotosFor] = useState(null);
   const [photos, setPhotos] = useState([]);
   const [photosLoading, setPhotosLoading] = useState(false);
@@ -71,6 +75,24 @@ export default function AdminPanel({ onClose }) {
 
   useEffect(() => { loadInbox(); }, [loadInbox]);
 
+  const loadAllUsers = useCallback(async (page = 1, append = false) => {
+    setDirectoryLoading(true);
+    setError('');
+    try {
+      const result = await api.adminAllUsers(page);
+      setUsers((current) => append ? [...current, ...result.users] : result.users);
+      setDirectoryPage(result.page);
+      setDirectoryTotal(result.total);
+      setSearchedText('');
+      setDirectoryMode(true);
+    } catch (err) { setError(err.message || 'Could not load all accounts.'); }
+    finally { setDirectoryLoading(false); }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'accounts' && directoryPage === 0 && !searchedText) loadAllUsers(1);
+  }, [tab, directoryPage, searchedText, loadAllUsers]);
+
   const searchUsers = async (event) => {
     event?.preventDefault();
     const query = searchText.trim();
@@ -80,6 +102,8 @@ export default function AdminPanel({ onClose }) {
     }
     setSearching(true);
     setError('');
+    setDirectoryMode(false);
+    setDirectoryPage(0);
     setSearchedText(query);
     try { setUsers(await api.adminUsers(query)); }
     catch (err) { setError(err.message || 'Could not search accounts.'); setUsers([]); }
@@ -160,9 +184,10 @@ export default function AdminPanel({ onClose }) {
     setError('');
     setNotice('');
     try {
-      await api.adminBan(user.id, durationValue, reason);
+      const result = await api.adminBan(user.id, durationValue, reason);
+      setUsers((current) => current.map((row) => row.id === user.id ? { ...row, is_banned: result.is_banned, ban_until: result.ban_until, ban_reason: result.ban_reason } : row));
       setNotice(`${user.name || 'Account'} suspended ${label}.`);
-      await Promise.all([loadInbox(), searchedText ? api.adminUsers(searchedText).then(setUsers) : Promise.resolve()]);
+      await loadInbox();
     } catch (err) { setError(err.message || 'Could not suspend this account.'); }
     finally { setBusyKey(''); }
   };
@@ -174,8 +199,9 @@ export default function AdminPanel({ onClose }) {
     setNotice('');
     try {
       await api.adminUnban(user.id);
+      setUsers((current) => current.map((row) => row.id === user.id ? { ...row, is_banned: false, ban_until: null, ban_reason: null } : row));
       setNotice(`${user.name || 'Account'} can sign in again.`);
-      await Promise.all([loadInbox(), searchedText ? api.adminUsers(searchedText).then(setUsers) : Promise.resolve()]);
+      await loadInbox();
     } catch (err) { setError(err.message || 'Could not lift this suspension.'); }
     finally { setBusyKey(''); }
   };
@@ -334,10 +360,13 @@ export default function AdminPanel({ onClose }) {
               <div className="moderation-section-heading"><div><h3>Find an account</h3><p>Search by member name, email, or exact user ID.</p></div></div>
               <form className="moderation-search" onSubmit={searchUsers}>
                 <input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Name, email, or user ID" aria-label="Search members" />
-                <button className="moderation-primary" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button>
+                <button className="moderation-primary" disabled={searching || directoryLoading}>{searching ? 'Searching…' : 'Search'}</button>
+                {searchedText && <button type="button" className="btn-ghost" onClick={() => { setSearchText(''); loadAllUsers(1); }}>Show all users</button>}
               </form>
               {searching && <div className="moderation-loading"><span className="moderation-spinner" /> Searching accounts…</div>}
-              {!searching && searchedText && users.length === 0 && <div className="moderation-empty"><strong>No matching accounts</strong><p>Try another name, email, or exact ID.</p></div>}
+              {directoryLoading && <div className="moderation-loading"><span className="moderation-spinner" /> Loading account directory…</div>}
+              {directoryMode && !directoryLoading && <p className="moderation-directory-count">Showing {users.length} of {directoryTotal} accounts.</p>}
+              {!searching && !directoryLoading && searchedText && users.length === 0 && <div className="moderation-empty"><strong>No matching accounts</strong><p>Try another name, email, or exact ID.</p></div>}
               <div className="moderation-list">
                 {users.map((user) => (
                   <article className="moderation-card" key={user.id}>
@@ -350,9 +379,9 @@ export default function AdminPanel({ onClose }) {
                     <div className="moderation-actions">
                       {!user.is_admin && <button className="btn-ghost" onClick={() => editingUserId === user.id ? setEditingUserId(null) : startProfileTextEdit(user)} disabled={busyKey === `profile-text:${user.id}`}>{editingUserId === user.id ? 'Cancel text edit' : 'Edit name/bio'}</button>}
                       <button className="btn-ghost" onClick={() => togglePhotos(user.id)} disabled={photosLoading}>{photosFor === user.id ? 'Hide photos' : 'Review photos'}</button>
-                      {user.is_banned
+                      {!user.is_admin && (user.is_banned
                         ? <button className="moderation-success" onClick={() => liftSuspension(user)} disabled={busyKey === `unban:${user.id}`}>Lift suspension</button>
-                        : <button className="moderation-danger" onClick={() => suspend(user, `Account moderation: ${searchedText}`)} disabled={busyKey === `suspend:${user.id}`}>{busyKey === `suspend:${user.id}` ? 'Applying…' : duration === 'permanent' ? 'Permanently ban' : 'Suspend account'}</button>}
+                        : <button className="moderation-danger" onClick={() => suspend(user, `Account moderation: ${searchedText}`)} disabled={busyKey === `suspend:${user.id}`}>{busyKey === `suspend:${user.id}` ? 'Applying…' : duration === 'permanent' ? 'Permanently ban' : 'Suspend account'}</button>)}
                     </div>
                     {editingUserId === user.id && (
                       <div className="moderation-profile-editor">
@@ -373,6 +402,7 @@ export default function AdminPanel({ onClose }) {
                   </article>
                 ))}
               </div>
+              {directoryMode && users.length < directoryTotal && <button type="button" className="btn-ghost moderation-load-more" onClick={() => loadAllUsers(directoryPage + 1, true)} disabled={directoryLoading}>{directoryLoading ? 'Loading…' : `Load more accounts (${users.length} of ${directoryTotal})`}</button>}
             </>
           )}
 

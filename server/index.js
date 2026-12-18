@@ -1244,6 +1244,31 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   })));
 }));
 
+app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
+  const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+  const pageSize = Math.max(1, Math.min(100, Number.parseInt(req.query.limit, 10) || 50));
+  const [count, rows] = await Promise.all([
+    db.get('SELECT COUNT(*) AS total FROM users'),
+    db.all(
+      `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at
+       FROM users ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      [pageSize, (page - 1) * pageSize]
+    ),
+  ]);
+  res.json({
+    users: rows.map((user) => ({
+      ...user,
+      created_at: isoTime(user.created_at),
+      ban_until: isoTime(user.ban_until),
+      is_banned: accountIsSuspended(user),
+      is_admin: isAdminUser(user),
+    })),
+    total: Number(count.total) || 0,
+    page,
+    pageSize,
+  });
+}));
+
 app.patch('/api/admin/users/:id/profile-text', adminAuth, writeLimiter, ah(async (req, res) => {
   const userId = Number(req.params.id);
   if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id) {
@@ -1561,6 +1586,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
   const unmatchedMessages = await unmatchedMessageQuota(me.id);
   res.json({
     ...(await publicUser(me, { self: true })),
+    is_admin: isAdminUser(me),
     email: me.email,
     lat: me.lat,
     lng: me.lng,
@@ -1739,7 +1765,13 @@ app.get('/api/nearby', auth, ah(async (req, res) => {
 const UNMATCHED_MESSAGE_LIMIT = 3;
 const unmatchedSendTails = new Map();
 
+async function isAdminAccount(userId) {
+  const user = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [userId]);
+  return isAdminUser(user);
+}
+
 async function unmatchedMessageQuota(userId) {
+  if (await isAdminAccount(userId)) return { limit: null, used: 0, remaining: null, resetAt: null, unlimited: true };
   const row = await db.get(
     "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM messages WHERE sender_id = ? AND is_unmatched = 1 AND created_at > datetime('now', '-24 hours')",
     [userId]
@@ -1785,7 +1817,7 @@ async function checkConversationSend(senderId, receiverId) {
   );
   if (target.is_hidden_from_discover && !matched && !priorMessage) return { status: 404, error: 'Profile not available' };
   const quota = await unmatchedMessageQuota(senderId);
-  if (!matched && quota.remaining <= 0) {
+  if (!matched && !quota.unlimited && quota.remaining <= 0) {
     return { status: 429, code: 'UNMATCHED_MESSAGE_LIMIT', error: 'Your 3 free messages for the last 24 hours are used. Match with this person to keep chatting.', quota };
   }
   return { target, matched, quota };
@@ -1797,7 +1829,7 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
     const check = await checkConversationSend(senderId, receiverId);
     if (check.status) return check;
     const { matched, quota } = check;
-    const isUnmatched = matched ? 0 : 1;
+    const isUnmatched = matched || check.quota.unlimited ? 0 : 1;
     const info = await db.run(
       'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, ?, ?)',
       [senderId, receiverId, String(text || '').trim(), isUnmatched, imageKey]
@@ -1808,6 +1840,7 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
 }
 
 async function swipeQuota(userId) {
+  if (await isAdminAccount(userId)) return { limit: null, used: 0, remaining: null, resetAt: null, unlimited: true };
   const row = await db.get(
     "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM likes WHERE from_user = ? AND created_at > datetime('now', '-24 hours')",
     [userId]
@@ -1850,7 +1883,7 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   const existing = await db.get('SELECT id FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, target.id]);
   if (!existing) {
     const quota = await swipeQuota(req.user.id);
-    if (quota.remaining <= 0) {
+    if (!quota.unlimited && quota.remaining <= 0) {
       return res.status(429).json({
         error: `You've used all ${quota.limit} swipes for today — resets in ${formatSwipeReset(quota.resetAt)}.`,
         code: 'SWIPE_LIMIT',
@@ -1869,6 +1902,8 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
     );
     if (back) matched = true;
   }
+  io.to(`user:${target.id}`).emit('likes:changed');
+  if (existing && type === 'pass') io.to(`user:${target.id}`).emit('matches:changed');
   if (matched) {
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     io.to(`user:${target.id}`).emit('match:new', await publicUser(me, { isMatch: true, viewerId: target.id }));
@@ -2250,8 +2285,11 @@ app.get('/api/likes', auth, ah(async (req, res) => {
 }));
 
 app.post('/api/unlike', auth, writeLimiter, ah(async (req, res) => {
-  const { userId } = req.body || {};
-  await db.run('DELETE FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, parseInt(userId)]);
+  const targetId = Number.parseInt((req.body || {}).userId, 10);
+  if (!Number.isInteger(targetId) || targetId < 1 || targetId === req.user.id) return res.status(400).json({ error: 'Choose a valid user' });
+  await db.run('DELETE FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, targetId]);
+  io.to(`user:${targetId}`).emit('likes:changed');
+  io.to(`user:${targetId}`).emit('matches:changed');
   res.json({ ok: true });
 }));
 
@@ -2263,6 +2301,10 @@ app.post('/api/block', auth, writeLimiter, ah(async (req, res) => {
   await db.run('DELETE FROM likes WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)', [
     req.user.id, target, target, req.user.id,
   ]);
+  io.to(`user:${req.user.id}`).emit('likes:changed');
+  io.to(`user:${target}`).emit('likes:changed');
+  io.to(`user:${req.user.id}`).emit('matches:changed');
+  io.to(`user:${target}`).emit('matches:changed');
   res.json({ ok: true });
 }));
 
@@ -2414,7 +2456,8 @@ io.on('connection', async (socket) => {
         );
         const target = await db.get('SELECT is_hidden_from_discover FROM users WHERE id = ?', [targetId]);
         if (!prior || !target) return;
-        if ((await unmatchedMessageQuota(socket.user.id)).remaining <= 0) return;
+        const quota = await unmatchedMessageQuota(socket.user.id);
+        if (!quota.unlimited && quota.remaining <= 0) return;
       }
     } catch { return; }
     io.to(`user:${toUserId}`).emit('typing', { fromUserId: socket.user.id, isTyping: !!isTyping });
