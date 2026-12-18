@@ -2000,14 +2000,7 @@ body { background: #0d0f0c; color: var(--text); }
 /* ---------- disclosed AI profiles and manual agent setup ---------- */
 .ai-profile-badge { display: inline-flex; align-items: center; width: fit-content; margin-left: 7px; padding: 3px 7px; border: 1px solid rgba(196,170,120,.55); border-radius: 999px; color: #e2cfaa; background: rgba(196,170,120,.13); font-size: 9px; font-weight: 900; letter-spacing: .06em; vertical-align: middle; }
 .ai-profile-disclosure { margin: 7px 0 0; color: #d6c08e; font-size: 12px; line-height: 1.45; }
-.ai-consent-settings { display: grid; gap: 9px; margin: 18px 0; padding: 15px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
-.ai-consent-settings h3 { margin: 0; font-size: 16px; }
-.ai-consent-settings > p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.ai-consent-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0 0; cursor: pointer; }
-.ai-consent-toggle input, .moderation-ai-active input { flex: 0 0 auto; width: 19px; height: 19px; margin: 2px 0 0; accent-color: var(--primary); }
-.ai-consent-toggle span { display: grid; gap: 4px; }
-.ai-consent-toggle strong { font-size: 13px; }
-.ai-consent-toggle small, .ai-consent-message { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.moderation-ai-active input { flex: 0 0 auto; width: 19px; height: 19px; margin: 2px 0 0; accent-color: var(--primary); }
 .moderation-ai-notice { display: grid; gap: 4px; margin: 12px 0; padding: 12px; border: 1px solid rgba(196,170,120,.3); border-radius: 11px; color: #e2cfaa; background: rgba(196,170,120,.08); font-size: 12px; line-height: 1.5; }
 .moderation-ai-notice span { color: var(--muted); }
 .moderation-ai-form { display: grid; gap: 11px; margin-top: 18px; padding: 15px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }

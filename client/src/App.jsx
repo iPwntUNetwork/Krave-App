@@ -1617,7 +1617,6 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
         {typing && <div className="typing-dots"><span /><span /><span /></div>}
         <div ref={bottomRef} />
       </div>
-      {data.user?.is_ai && !aiChatOptedIn && <div className="message-quota-note exhausted">AI messaging is off. Opt in from Profile → AI profile preferences to send messages.</div>}
       {!data.is_match && !me?.is_admin && aiChatOptedIn && (
         <div className={`message-quota-note ${canSend ? '' : 'exhausted'}`}>
           {canSend
@@ -1789,40 +1788,6 @@ function ThemeSettings({ theme, onThemeChange }) {
           {theme === 'neon' && <span className="theme-selected-mark" aria-hidden="true">✓</span>}
         </button>
       </div>
-    </section>
-  );
-}
-
-function AIProfileConsent({ me, onUpdate }) {
-  const [enabled, setEnabled] = useState(Boolean(me.allow_ai_profiles));
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState('');
-  useEffect(() => { setEnabled(Boolean(me.allow_ai_profiles)); }, [me.allow_ai_profiles]);
-
-  const changeConsent = async (event) => {
-    const next = event.target.checked;
-    setEnabled(next);
-    setBusy(true);
-    setMessage('');
-    try {
-      await api.updateAiProfilePreference(next);
-      await onUpdate();
-      setMessage(next ? 'AI profiles enabled for your account.' : 'AI profiles hidden from your account.');
-    } catch (error) {
-      setEnabled(!next);
-      setMessage(error.message || 'Could not update AI profile consent.');
-    } finally { setBusy(false); }
-  };
-
-  return (
-    <section className="ai-consent-settings">
-      <h3>AI profile preferences</h3>
-      <p>AI-managed accounts are labeled clearly. Profiles are manually managed; KRAVE does not automate their swipes or replies.</p>
-      <label className="ai-consent-toggle">
-        <input type="checkbox" checked={enabled} onChange={changeConsent} disabled={busy} />
-        <span><strong>Show AI profiles and allow me to chat with them</strong><small>When off, AI accounts are excluded from Discover, Nearby and Search. You can change this any time.</small></span>
-      </label>
-      {message && <small className="ai-consent-message" role="status">{message}</small>}
     </section>
   );
 }
@@ -2109,7 +2074,6 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
       <input ref={privatePhotoRef} type="file" accept="image/*" className="hidden-input" onChange={uploadPrivatePhoto} />
       <NotificationSettings onPreferencesChange={onNotificationPreferencesChange} />
       <ThemeSettings theme={theme} onThemeChange={onThemeChange} />
-      <AIProfileConsent me={me} onUpdate={onUpdate} />
       <section className="passkey-settings">
         <div className="gallery-head"><span>Passkeys</span><span className="gallery-count">{passkeys.length}/10</span></div>
         <p className="auth-note">Sign in securely with your device’s fingerprint, face unlock, screen lock, or security key. Keep your existing password or linked Google sign-in as a backup. For security, adding or removing a passkey requires a recent sign-in (within 15 minutes).</p>
