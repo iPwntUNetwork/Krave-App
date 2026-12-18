@@ -283,9 +283,10 @@ function createPostgres() {
     async get(sql, params = []) { const r = await q(sql, params); return r.rows[0]; },
     async all(sql, params = []) { const r = await q(sql, params); return r.rows; },
     async run(sql, params = []) {
-      // append RETURNING id for inserts so lastInsertRowid keeps working
+      // RETURNING * works for both id-backed tables and composite/alternate
+      // primary-key tables; only expose an id when the inserted row has one.
       const isInsert = /^\s*INSERT/i.test(sql) && !/RETURNING/i.test(sql);
-      const r = await q(isInsert ? sql + ' RETURNING id' : sql, params);
+      const r = await q(isInsert ? sql + ' RETURNING *' : sql, params);
       return { changes: r.rowCount, lastInsertRowid: r.rows[0] ? r.rows[0].id : undefined };
     },
     async exec(sql) { await pool.query(sql); },
