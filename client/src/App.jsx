@@ -1396,28 +1396,11 @@ function SafetySheet({ user, onClose, onBlocked }) {
 }
 
 // ---------------- Likes (premium teaser) ----------------
-function LikesScreen({ onGoDiscover }) {
-  const [likeCount, setLikeCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    try {
-      const result = await api.likes();
-      setLikeCount(Math.max(0, Number(result?.count) || 0));
-    } catch (e) {
-      setError(e.message);
-    }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  if (loading) return <div className="empty">Loading…</div>;
+function LikesScreen({ onGoDiscover, incomingLikes = 0 }) {
+  const likeCount = Math.max(0, Number(incomingLikes) || 0);
   if (!likeCount) {
     return (
       <div className="empty">
-        {error && <div className="error">{error}</div>}
         <div className="empty-emoji">✧</div>
         <h3>No new interest yet</h3>
         <p>When someone likes your profile, you&rsquo;ll find them here.</p>
@@ -1429,7 +1412,6 @@ function LikesScreen({ onGoDiscover }) {
   return (
     <section className="likes-teaser" aria-labelledby="likes-teaser-title">
       <h2 className="screen-title" id="likes-teaser-title">Likes you</h2>
-      {error && <div className="error">{error}</div>}
       <p className="likes-teaser-count">You have <strong>{likeCount}</strong> {likeCount === 1 ? 'like' : 'likes'} waiting.</p>
       <div className="likes-teaser-grid" aria-hidden="true">
         {Array.from({ length: Math.min(likeCount, 3) }, (_, index) => (
@@ -1450,13 +1432,13 @@ function LikesScreen({ onGoDiscover }) {
 }
 
 // ---------------- Matches ----------------
-function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
+function MatchesScreen({ matches, onOpenChat, onOpenProfile, isAdmin = false }) {
   if (!matches.length) {
     return (
       <div className="empty">
         <div className="empty-emoji">◌</div>
         <h3>No chats yet</h3>
-        <p>You get 3 free messages to unmatched people every rolling 24 hours. Chats and mutual matches will show up here.</p>
+        <p>{isAdmin ? 'Admin accounts can message unmatched members without the daily allowance. Chats and mutual matches will show up here.' : 'You get 3 free messages to unmatched people every rolling 24 hours. Chats and mutual matches will show up here.'}</p>
       </div>
     );
   }
@@ -1535,7 +1517,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [data.messages, typing]);
 
-  const canSend = data.is_match || (data.unmatched_messages?.remaining ?? 0) > 0;
+  const canSend = me?.is_admin || data.is_match || (data.unmatched_messages?.remaining ?? 0) > 0;
   const updateQuota = (quota) => {
     if (!quota || !Number.isFinite(quota.remaining)) return;
     setData((d) => ({ ...d, unmatched_messages: quota }));
@@ -1604,7 +1586,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
             <div className="chat-header-info">
               <div className="chat-header-name">{other.name}, {other.age}</div>
               <div className="chat-header-sub">
-                {typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : 'Intro chat · 3 free unmatched messages per 24 hours'}
+                {typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : me?.is_admin ? 'Admin · unlimited messaging' : 'Intro chat · 3 free unmatched messages per 24 hours'}
               </div>
             </div>
             <button className="safety-btn" onClick={() => setSafety(true)} aria-label="Safety options">⋮</button>
@@ -1631,7 +1613,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
         {typing && <div className="typing-dots"><span /><span /><span /></div>}
         <div ref={bottomRef} />
       </div>
-      {!data.is_match && (
+      {!data.is_match && !me?.is_admin && (
         <div className={`message-quota-note ${canSend ? '' : 'exhausted'}`}>
           {canSend
             ? `${data.unmatched_messages?.remaining} free unmatched message${data.unmatched_messages?.remaining === 1 ? '' : 's'} left in your rolling 24-hour allowance.`
@@ -2243,6 +2225,8 @@ export default function App() {
         loadMatches();
         refreshMe();
       });
+      s.on('likes:changed', () => refreshMe());
+      s.on('matches:changed', () => loadMatches());
       s.on('admin:report:new', (notification) => showToast(notification));
     })();
     return () => { cancelled = true; };
@@ -2350,8 +2334,8 @@ export default function App() {
               {tab === 'live' && <React.Suspense fallback={<div className="live-loading">Opening KRAVE Live…</div>}><LiveScreen onLiveStatusChange={setLiveHostActive} /></React.Suspense>}
               {tab === 'search' && <SearchScreen me={me} onOpenProfile={openProfile} />}
               {tab === 'nearby' && <NearbyScreen me={me} onOpenProfile={openProfile} onGoProfile={() => navigate('profile')} />}
-              {tab === 'likes' && <LikesScreen onGoDiscover={() => navigate('discover')} />}
-              {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} />}
+              {tab === 'likes' && <LikesScreen incomingLikes={me.incoming_likes} onGoDiscover={() => navigate('discover')} />}
+              {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} isAdmin={me.is_admin} />}
               {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} />}
             </main>
             {!liveHostActive && <nav className="tabbar" aria-label="Main navigation">
