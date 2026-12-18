@@ -1229,7 +1229,7 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters or a user ID to search' });
   const pattern = `%${query.toLowerCase()}%`;
   const rows = await db.all(
-    `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at
+    `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
      FROM users
      WHERE LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?
      ORDER BY created_at DESC LIMIT 50`,
@@ -1237,32 +1237,56 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   );
   res.json(rows.map((user) => ({
     ...user,
+    avatar_url: safeMediaUrl(user.avatar_url),
     created_at: isoTime(user.created_at),
+    last_active: isoTime(user.last_active),
+    online: onlineUsers.has(Number(user.id)),
     ban_until: isoTime(user.ban_until),
     is_banned: accountIsSuspended(user),
     is_admin: isAdminUser(user),
   })));
 }));
 
-app.patch('/api/admin/users/:id/profile-text', adminAuth, writeLimiter, ah(async (req, res) => {
+app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
+  const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+  const pageSize = Math.max(1, Math.min(100, Number.parseInt(req.query.limit, 10) || 50));
+  const [count, rows] = await Promise.all([
+    db.get('SELECT COUNT(*) AS total FROM users'),
+    db.all(
+      `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
+       FROM users ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      [pageSize, (page - 1) * pageSize]
+    ),
+  ]);
+  res.json({
+    users: rows.map((user) => ({
+      ...user,
+      avatar_url: safeMediaUrl(user.avatar_url),
+      created_at: isoTime(user.created_at),
+      last_active: isoTime(user.last_active),
+      online: onlineUsers.has(Number(user.id)),
+      ban_until: isoTime(user.ban_until),
+      is_banned: accountIsSuspended(user),
+      is_admin: isAdminUser(user),
+    })),
+    total: Number(count.total) || 0,
+    page,
+    pageSize,
+  });
+}));
+
+app.post('/api/admin/users/:id/remove-content', adminAuth, writeLimiter, ah(async (req, res) => {
   const userId = Number(req.params.id);
-  if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id) {
-    return res.status(400).json({ error: 'Choose a valid non-admin member account' });
+  const field = req.body?.field;
+  if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id || !['name', 'bio'].includes(field)) {
+    return res.status(400).json({ error: 'Choose a valid member and content field' });
   }
   const target = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [userId]);
   if (!target) return res.status(404).json({ error: 'User not found' });
-  if (isAdminUser(target)) return res.status(403).json({ error: 'Moderator accounts cannot be edited from this panel' });
-  const rawName = req.body?.name;
-  const rawBio = req.body?.bio;
-  if (typeof rawName !== 'string' || typeof rawBio !== 'string') {
-    return res.status(400).json({ error: 'A display name and bio are required' });
-  }
-  const name = rawName.trim();
-  const bio = rawBio.trim();
-  if (!name || name.length > 60) return res.status(400).json({ error: 'Display name must be between 1 and 60 characters' });
-  if (bio.length > 1000) return res.status(400).json({ error: 'Bio must be 1000 characters or fewer' });
-  await db.run('UPDATE users SET name = ?, bio = ? WHERE id = ?', [name, bio, userId]);
-  res.json({ ok: true, id: userId, name, bio });
+  if (isAdminUser(target)) return res.status(403).json({ error: 'Moderator accounts cannot be changed from this panel' });
+  const column = field === 'name' ? 'name' : 'bio';
+  await db.run(`UPDATE users SET ${column} = ? WHERE id = ?`, ['[content removed]', userId]);
+  res.json({ ok: true, id: userId, field, value: '[content removed]' });
 }));
 
 app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
@@ -1271,17 +1295,28 @@ app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
   const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
   if (!user) return res.status(404).json({ error: 'User not found' });
   const photos = await db.all('SELECT id, url, position FROM photos WHERE user_id = ? ORDER BY position, id', [userId]);
-  res.json(photos.map((photo) => ({ ...photo, is_avatar: photo.url === user.avatar_url })));
+  const listed = photos.map((photo) => ({ ...photo, url: safeMediaUrl(photo.url), is_avatar: photo.url === user.avatar_url }));
+  if (user.avatar_url && !photos.some((photo) => photo.url === user.avatar_url)) {
+    listed.unshift({ id: 0, url: safeMediaUrl(user.avatar_url), position: -1, is_avatar: true, legacy_avatar: true });
+  }
+  res.json(listed);
 }));
 
 app.delete('/api/admin/users/:id/photos/:photoId', adminAuth, ah(async (req, res) => {
   const userId = Number(req.params.id);
   const photoId = Number(req.params.photoId);
-  if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(photoId) || photoId < 1) {
+  if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(photoId) || photoId < 0) {
     return res.status(400).json({ error: 'Invalid user or photo id' });
   }
   const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if (photoId === 0) {
+    if (!user.avatar_url) return res.status(404).json({ error: 'Profile image not found' });
+    await storage.deletePhoto(user.avatar_url);
+    const next = await db.get('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id LIMIT 1', [userId]);
+    await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [next ? next.url : '', userId]);
+    return res.json({ ok: true });
+  }
   const photo = await db.get('SELECT id, url FROM photos WHERE id = ? AND user_id = ?', [photoId, userId]);
   if (!photo) return res.status(404).json({ error: 'Photo not found' });
   await storage.deletePhoto(photo.url);
@@ -1561,6 +1596,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
   const unmatchedMessages = await unmatchedMessageQuota(me.id);
   res.json({
     ...(await publicUser(me, { self: true })),
+    is_admin: isAdminUser(me),
     email: me.email,
     lat: me.lat,
     lng: me.lng,
@@ -1739,7 +1775,13 @@ app.get('/api/nearby', auth, ah(async (req, res) => {
 const UNMATCHED_MESSAGE_LIMIT = 3;
 const unmatchedSendTails = new Map();
 
+async function isAdminAccount(userId) {
+  const user = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [userId]);
+  return isAdminUser(user);
+}
+
 async function unmatchedMessageQuota(userId) {
+  if (await isAdminAccount(userId)) return { limit: null, used: 0, remaining: null, resetAt: null, unlimited: true };
   const row = await db.get(
     "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM messages WHERE sender_id = ? AND is_unmatched = 1 AND created_at > datetime('now', '-24 hours')",
     [userId]
@@ -1785,7 +1827,7 @@ async function checkConversationSend(senderId, receiverId) {
   );
   if (target.is_hidden_from_discover && !matched && !priorMessage) return { status: 404, error: 'Profile not available' };
   const quota = await unmatchedMessageQuota(senderId);
-  if (!matched && quota.remaining <= 0) {
+  if (!matched && !quota.unlimited && quota.remaining <= 0) {
     return { status: 429, code: 'UNMATCHED_MESSAGE_LIMIT', error: 'Your 3 free messages for the last 24 hours are used. Match with this person to keep chatting.', quota };
   }
   return { target, matched, quota };
@@ -1797,7 +1839,7 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
     const check = await checkConversationSend(senderId, receiverId);
     if (check.status) return check;
     const { matched, quota } = check;
-    const isUnmatched = matched ? 0 : 1;
+    const isUnmatched = matched || check.quota.unlimited ? 0 : 1;
     const info = await db.run(
       'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, ?, ?)',
       [senderId, receiverId, String(text || '').trim(), isUnmatched, imageKey]
@@ -1808,6 +1850,7 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
 }
 
 async function swipeQuota(userId) {
+  if (await isAdminAccount(userId)) return { limit: null, used: 0, remaining: null, resetAt: null, unlimited: true };
   const row = await db.get(
     "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM likes WHERE from_user = ? AND created_at > datetime('now', '-24 hours')",
     [userId]
@@ -1850,7 +1893,7 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   const existing = await db.get('SELECT id FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, target.id]);
   if (!existing) {
     const quota = await swipeQuota(req.user.id);
-    if (quota.remaining <= 0) {
+    if (!quota.unlimited && quota.remaining <= 0) {
       return res.status(429).json({
         error: `You've used all ${quota.limit} swipes for today — resets in ${formatSwipeReset(quota.resetAt)}.`,
         code: 'SWIPE_LIMIT',
@@ -1869,6 +1912,8 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
     );
     if (back) matched = true;
   }
+  io.to(`user:${target.id}`).emit('likes:changed');
+  if (existing && type === 'pass') io.to(`user:${target.id}`).emit('matches:changed');
   if (matched) {
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     io.to(`user:${target.id}`).emit('match:new', await publicUser(me, { isMatch: true, viewerId: target.id }));
@@ -2250,8 +2295,11 @@ app.get('/api/likes', auth, ah(async (req, res) => {
 }));
 
 app.post('/api/unlike', auth, writeLimiter, ah(async (req, res) => {
-  const { userId } = req.body || {};
-  await db.run('DELETE FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, parseInt(userId)]);
+  const targetId = Number.parseInt((req.body || {}).userId, 10);
+  if (!Number.isInteger(targetId) || targetId < 1 || targetId === req.user.id) return res.status(400).json({ error: 'Choose a valid user' });
+  await db.run('DELETE FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, targetId]);
+  io.to(`user:${targetId}`).emit('likes:changed');
+  io.to(`user:${targetId}`).emit('matches:changed');
   res.json({ ok: true });
 }));
 
@@ -2263,6 +2311,10 @@ app.post('/api/block', auth, writeLimiter, ah(async (req, res) => {
   await db.run('DELETE FROM likes WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)', [
     req.user.id, target, target, req.user.id,
   ]);
+  io.to(`user:${req.user.id}`).emit('likes:changed');
+  io.to(`user:${target}`).emit('likes:changed');
+  io.to(`user:${req.user.id}`).emit('matches:changed');
+  io.to(`user:${target}`).emit('matches:changed');
   res.json({ ok: true });
 }));
 
@@ -2414,7 +2466,8 @@ io.on('connection', async (socket) => {
         );
         const target = await db.get('SELECT is_hidden_from_discover FROM users WHERE id = ?', [targetId]);
         if (!prior || !target) return;
-        if ((await unmatchedMessageQuota(socket.user.id)).remaining <= 0) return;
+        const quota = await unmatchedMessageQuota(socket.user.id);
+        if (!quota.unlimited && quota.remaining <= 0) return;
       }
     } catch { return; }
     io.to(`user:${toUserId}`).emit('typing', { fromUserId: socket.user.id, isTyping: !!isTyping });

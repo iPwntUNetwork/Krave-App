@@ -36,12 +36,15 @@ export default function AdminPanel({ onClose }) {
   const [searchedText, setSearchedText] = useState('');
   const [users, setUsers] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [directoryLoading, setDirectoryLoading] = useState(false);
+  const [directoryMode, setDirectoryMode] = useState(false);
+  const [directoryPage, setDirectoryPage] = useState(0);
+  const [directoryTotal, setDirectoryTotal] = useState(0);
   const [photosFor, setPhotosFor] = useState(null);
   const [photos, setPhotos] = useState([]);
   const [photosLoading, setPhotosLoading] = useState(false);
-  const [editingUserId, setEditingUserId] = useState(null);
-  const [nameDraft, setNameDraft] = useState('');
-  const [bioDraft, setBioDraft] = useState('');
+  const [selectedUserId, setSelectedUserId] = useState('');
+  const [selectedPhotoId, setSelectedPhotoId] = useState(null);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -71,6 +74,25 @@ export default function AdminPanel({ onClose }) {
 
   useEffect(() => { loadInbox(); }, [loadInbox]);
 
+  const loadAllUsers = useCallback(async (page = 1, append = false) => {
+    setDirectoryLoading(true);
+    setError('');
+    try {
+      const result = await api.adminAllUsers(page);
+      setUsers((current) => append ? [...current, ...result.users] : result.users);
+      if (!append) setSelectedUserId('');
+      setDirectoryPage(result.page);
+      setDirectoryTotal(result.total);
+      setSearchedText('');
+      setDirectoryMode(true);
+    } catch (err) { setError(err.message || 'Could not load all accounts.'); }
+    finally { setDirectoryLoading(false); }
+  }, []);
+
+  useEffect(() => {
+    if (tab === 'accounts' && directoryPage === 0 && !searchedText) loadAllUsers(1);
+  }, [tab, directoryPage, searchedText, loadAllUsers]);
+
   const searchUsers = async (event) => {
     event?.preventDefault();
     const query = searchText.trim();
@@ -80,41 +102,28 @@ export default function AdminPanel({ onClose }) {
     }
     setSearching(true);
     setError('');
+    setDirectoryMode(false);
+    setDirectoryPage(0);
+    setSelectedUserId('');
     setSearchedText(query);
     try { setUsers(await api.adminUsers(query)); }
     catch (err) { setError(err.message || 'Could not search accounts.'); setUsers([]); }
     finally { setSearching(false); }
   };
 
-  const startProfileTextEdit = (user) => {
-    setEditingUserId(user.id);
-    setNameDraft(user.name || '');
-    setBioDraft(user.bio || '');
-    setError('');
-    setNotice('');
-  };
-
-  const saveProfileText = async (user) => {
-    const name = nameDraft.trim();
-    const bio = bioDraft.trim();
-    if (!name || name.length > 60) {
-      setError('Display name must be between 1 and 60 characters.');
-      return;
-    }
-    if (bio.length > 1000) {
-      setError('Bio must be 1000 characters or fewer.');
-      return;
-    }
-    if (!window.confirm(`Save the edited display name and bio for ${user.name}? This change will be visible on their profile.`)) return;
-    setBusyKey(`profile-text:${user.id}`);
+  const removeUserContent = async (user, field) => {
+    const label = field === 'name' ? 'display name' : 'About me text';
+    const currentValue = field === 'name' ? user.name : user.bio;
+    if (currentValue === '[content removed]') return;
+    if (!window.confirm(`Remove this member’s ${label}? It will be replaced with “[content removed]”.`)) return;
+    setBusyKey(`remove-content:${user.id}:${field}`);
     setError('');
     setNotice('');
     try {
-      const updated = await api.adminUpdateUserProfileText(user.id, name, bio);
-      setUsers((current) => current.map((row) => row.id === user.id ? { ...row, name: updated.name, bio: updated.bio } : row));
-      setEditingUserId(null);
-      setNotice('Member display name and bio updated.');
-    } catch (err) { setError(err.message || 'Could not update this member’s profile text.'); }
+      await api.adminRemoveUserContent(user.id, field);
+      setUsers((current) => current.map((row) => row.id === user.id ? { ...row, [field]: '[content removed]' } : row));
+      setNotice(`${label} removed.`);
+    } catch (err) { setError(err.message || `Could not remove ${label}.`); }
     finally { setBusyKey(''); }
   };
 
@@ -122,10 +131,12 @@ export default function AdminPanel({ onClose }) {
     if (photosFor === userId) {
       setPhotosFor(null);
       setPhotos([]);
+      setSelectedPhotoId(null);
       return;
     }
     setPhotosFor(userId);
     setPhotos([]);
+    setSelectedPhotoId(null);
     setPhotosLoading(true);
     setError('');
     try { setPhotos(await api.adminUserPhotos(userId)); }
@@ -140,9 +151,11 @@ export default function AdminPanel({ onClose }) {
     setNotice('');
     try {
       await api.adminDeleteUserPhoto(userId, photo.id);
-      setPhotos((current) => current.filter((item) => item.id !== photo.id));
+      const remaining = await api.adminUserPhotos(userId);
+      setPhotos(remaining);
+      setSelectedPhotoId(null);
+      if (photo.is_avatar) setUsers((current) => current.map((row) => row.id === userId ? { ...row, avatar_url: remaining[0]?.url || '' } : row));
       setNotice('Photo removed from the profile. Cached copies can take time to expire.');
-      await loadInbox();
     } catch (err) { setError(err.message || 'Could not remove this photo.'); }
     finally { setBusyKey(''); }
   };
@@ -160,9 +173,10 @@ export default function AdminPanel({ onClose }) {
     setError('');
     setNotice('');
     try {
-      await api.adminBan(user.id, durationValue, reason);
+      const result = await api.adminBan(user.id, durationValue, reason);
+      setUsers((current) => current.map((row) => row.id === user.id ? { ...row, is_banned: result.is_banned, ban_until: result.ban_until, ban_reason: result.ban_reason } : row));
       setNotice(`${user.name || 'Account'} suspended ${label}.`);
-      await Promise.all([loadInbox(), searchedText ? api.adminUsers(searchedText).then(setUsers) : Promise.resolve()]);
+      await loadInbox();
     } catch (err) { setError(err.message || 'Could not suspend this account.'); }
     finally { setBusyKey(''); }
   };
@@ -174,8 +188,9 @@ export default function AdminPanel({ onClose }) {
     setNotice('');
     try {
       await api.adminUnban(user.id);
+      setUsers((current) => current.map((row) => row.id === user.id ? { ...row, is_banned: false, ban_until: null, ban_reason: null } : row));
       setNotice(`${user.name || 'Account'} can sign in again.`);
-      await Promise.all([loadInbox(), searchedText ? api.adminUsers(searchedText).then(setUsers) : Promise.resolve()]);
+      await loadInbox();
     } catch (err) { setError(err.message || 'Could not lift this suspension.'); }
     finally { setBusyKey(''); }
   };
@@ -231,6 +246,17 @@ export default function AdminPanel({ onClose }) {
   const openReports = reports.filter(reportIsOpen).length;
   const visibleReports = reports.filter((report) => reportFilter === 'all' || (reportFilter === 'open' ? reportIsOpen(report) : !reportIsOpen(report)));
   const actionUser = (id, name, email, isBanned, banUntil, banReason) => ({ id, name, email, is_banned: isBanned, ban_until: banUntil, ban_reason: banReason });
+  const selectedUser = users.find((user) => String(user.id) === String(selectedUserId)) || null;
+  const runUserAction = (event, user) => {
+    const action = event.target.value;
+    event.target.value = '';
+    if (!action || !user) return;
+    if (action === 'ban') suspend(user, 'Moderator account action');
+    else if (action === 'unban') liftSuspension(user);
+    else if (action === 'remove-name') removeUserContent(user, 'name');
+    else if (action === 'remove-bio') removeUserContent(user, 'bio');
+    else if (action === 'photos') togglePhotos(user.id);
+  };
 
   return (
     <div className="moderation-backdrop" role="presentation">
@@ -331,48 +357,65 @@ export default function AdminPanel({ onClose }) {
 
           {!loading && tab === 'accounts' && (
             <>
-              <div className="moderation-section-heading"><div><h3>Find an account</h3><p>Search by member name, email, or exact user ID.</p></div></div>
+              <div className="moderation-section-heading"><div><h3>Users</h3><p>Browse all accounts or search by name, email, or exact user ID. Select a user to open their moderation details.</p></div></div>
               <form className="moderation-search" onSubmit={searchUsers}>
                 <input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Name, email, or user ID" aria-label="Search members" />
-                <button className="moderation-primary" disabled={searching}>{searching ? 'Searching…' : 'Search'}</button>
+                <button className="moderation-primary" disabled={searching || directoryLoading}>{searching ? 'Searching…' : 'Search'}</button>
+                {searchedText && <button type="button" className="btn-ghost" onClick={() => { setSearchText(''); loadAllUsers(1); }}>Show all users</button>}
               </form>
               {searching && <div className="moderation-loading"><span className="moderation-spinner" /> Searching accounts…</div>}
-              {!searching && searchedText && users.length === 0 && <div className="moderation-empty"><strong>No matching accounts</strong><p>Try another name, email, or exact ID.</p></div>}
-              <div className="moderation-list">
-                {users.map((user) => (
-                  <article className="moderation-card" key={user.id}>
-                    <div className="moderation-member">
-                      <div className="moderation-avatar">{(user.name || '?').slice(0, 1).toUpperCase()}</div>
-                      <div className="moderation-member-meta"><strong>{user.name}, {user.age || 'age unknown'} · ID {user.id}</strong><span>{user.email} · {user.city || 'Location not set'}</span></div>
-                      {user.is_banned && <span className="moderation-status suspended">Suspended</span>}
-                    </div>
-                    {user.is_banned && <p className="moderation-ban-note">{user.ban_reason || 'Admin moderation action'}{user.ban_until ? ` · until ${formatDate(user.ban_until)}` : ' · permanent'}</p>}
-                    <div className="moderation-actions">
-                      {!user.is_admin && <button className="btn-ghost" onClick={() => editingUserId === user.id ? setEditingUserId(null) : startProfileTextEdit(user)} disabled={busyKey === `profile-text:${user.id}`}>{editingUserId === user.id ? 'Cancel text edit' : 'Edit name/bio'}</button>}
-                      <button className="btn-ghost" onClick={() => togglePhotos(user.id)} disabled={photosLoading}>{photosFor === user.id ? 'Hide photos' : 'Review photos'}</button>
-                      {user.is_banned
-                        ? <button className="moderation-success" onClick={() => liftSuspension(user)} disabled={busyKey === `unban:${user.id}`}>Lift suspension</button>
-                        : <button className="moderation-danger" onClick={() => suspend(user, `Account moderation: ${searchedText}`)} disabled={busyKey === `suspend:${user.id}`}>{busyKey === `suspend:${user.id}` ? 'Applying…' : duration === 'permanent' ? 'Permanently ban' : 'Suspend account'}</button>}
-                    </div>
-                    {editingUserId === user.id && (
-                      <div className="moderation-profile-editor">
-                        <p>Use this only to remove explicit or abusive wording; keep the member’s intended meaning where possible.</p>
-                        <label>Display name
-                          <input value={nameDraft} maxLength={60} onChange={(event) => setNameDraft(event.target.value)} />
-                        </label>
-                        <label>Bio
-                          <textarea value={bioDraft} maxLength={1000} rows={4} onChange={(event) => setBioDraft(event.target.value)} />
-                        </label>
-                        <div className="moderation-actions">
-                          <button className="moderation-primary" onClick={() => saveProfileText(user)} disabled={busyKey === `profile-text:${user.id}`}>{busyKey === `profile-text:${user.id}` ? 'Saving…' : 'Save name & bio'}</button>
-                          <button className="btn-ghost" onClick={() => setEditingUserId(null)} disabled={busyKey === `profile-text:${user.id}`}>Cancel</button>
-                        </div>
-                      </div>
-                    )}
-                    {photosFor === user.id && <PhotoReview userId={user.id} photos={photos} loading={photosLoading} busyKey={busyKey} onRemove={removePhoto} />}
-                  </article>
-                ))}
-              </div>
+              {directoryLoading && <div className="moderation-loading"><span className="moderation-spinner" /> Loading account directory…</div>}
+              {directoryMode && !directoryLoading && <p className="moderation-directory-count">Showing {users.length} of {directoryTotal} accounts.</p>}
+              {!searching && !directoryLoading && searchedText && users.length === 0 && <div className="moderation-empty"><strong>No matching accounts</strong><p>Try another name, email, or exact ID.</p></div>}
+              {!searching && !directoryLoading && directoryMode && users.length === 0 && <div className="moderation-empty"><strong>No accounts yet</strong></div>}
+
+              {users.length > 0 && (
+                <label className="moderation-user-picker">Choose a user
+                  <select value={selectedUserId} onChange={(event) => { setSelectedUserId(event.target.value); setPhotosFor(null); setPhotos([]); setSelectedPhotoId(null); }}>
+                    <option value="">Select an account…</option>
+                    {users.map((user) => <option key={user.id} value={user.id}>{user.name || '[content removed]'} · {user.email} · #{user.id}</option>)}
+                  </select>
+                </label>
+              )}
+
+              {!selectedUser && users.length > 0 && <div className="moderation-empty"><strong>Select a user</strong><p>Their moderation details will appear here.</p></div>}
+              {selectedUser && (
+                <article className="moderation-user-detail">
+                  <div className="moderation-user-heading">
+                    {selectedUser.avatar_url
+                      ? <img className="moderation-user-thumbnail" src={selectedUser.avatar_url} alt={`${selectedUser.name} profile thumbnail`} />
+                      : <div className="moderation-user-thumbnail moderation-user-thumbnail-fallback">{(selectedUser.name || '?').slice(0, 1).toUpperCase()}</div>}
+                    <div className="moderation-user-title"><h4>{selectedUser.name}</h4><span>Member #{selectedUser.id}</span></div>
+                    <span className={`moderation-status ${selectedUser.online ? 'closed' : 'open'}`}>{selectedUser.online ? 'Online' : 'Offline'}</span>
+                  </div>
+                  <dl className="moderation-user-info">
+                    <div><dt>Email</dt><dd>{selectedUser.email}</dd></div>
+                    <div><dt>Age</dt><dd>{selectedUser.age == null ? 'Not provided' : `${selectedUser.age} (self-reported)`}</dd></div>
+                    <div><dt>Date of birth</dt><dd>Not collected by KRAVE</dd></div>
+                    <div><dt>Location</dt><dd>{selectedUser.city || 'Not provided'}</dd></div>
+                    <div className="moderation-user-about"><dt>About me</dt><dd>{selectedUser.bio || 'No About me text'}</dd></div>
+                    <div><dt>Signed up</dt><dd>{formatDate(selectedUser.created_at)}</dd></div>
+                    <div><dt>Last seen</dt><dd>{selectedUser.online ? 'Active now' : selectedUser.last_active ? formatDate(selectedUser.last_active) : 'No activity recorded'}</dd></div>
+                  </dl>
+                  <p className="moderation-privacy-note">Only the member’s selected suburb/city is shown. This panel does not expose passwords, IP addresses, exact coordinates, or other security credentials.</p>
+                  {selectedUser.is_banned && <p className="moderation-ban-note">Suspended{selectedUser.ban_until ? ` until ${formatDate(selectedUser.ban_until)}` : ' permanently'} · {selectedUser.ban_reason || 'Admin moderation action'}</p>}
+                  <label className="moderation-user-actions">Moderator actions
+                    <select defaultValue="" disabled={selectedUser.is_admin} onChange={(event) => runUserAction(event, selectedUser)}>
+                      <option value="">Choose an action…</option>
+                      {selectedUser.is_banned
+                        ? <option value="unban">Lift suspension</option>
+                        : <option value="ban">Suspend / ban account</option>}
+                      <option value="remove-name" disabled={selectedUser.name === '[content removed]'}>Remove display name</option>
+                      <option value="remove-bio" disabled={selectedUser.bio === '[content removed]'}>Remove About me</option>
+                      <option value="photos">Review / delete profile images</option>
+                    </select>
+                  </label>
+                  {selectedUser.is_admin && <p className="moderation-privacy-note">Moderator accounts are protected from moderation actions here.</p>}
+                  {photosFor === selectedUser.id && <PhotoReview userId={selectedUser.id} photos={photos} loading={photosLoading} busyKey={busyKey} onRemove={removePhoto} selectable selectedPhotoId={selectedPhotoId} onSelectPhoto={setSelectedPhotoId} />}
+                </article>
+              )}
+
+              {directoryMode && users.length < directoryTotal && <button type="button" className="btn-ghost moderation-load-more" onClick={() => loadAllUsers(directoryPage + 1, true)} disabled={directoryLoading}>{directoryLoading ? 'Loading…' : `Load more users (${users.length} of ${directoryTotal})`}</button>}
             </>
           )}
 
@@ -401,17 +444,26 @@ export default function AdminPanel({ onClose }) {
   );
 }
 
-function PhotoReview({ userId, photos, loading, busyKey, onRemove }) {
+function PhotoReview({ userId, photos, loading, busyKey, onRemove, selectable = false, selectedPhotoId = null, onSelectPhoto }) {
   if (loading) return <div className="moderation-photo-loading"><span className="moderation-spinner" /> Loading profile images…</div>;
   if (!photos.length) return <div className="moderation-photo-empty">This member has no uploaded profile photos.</div>;
+  const selectedPhoto = photos.find((photo) => photo.id === selectedPhotoId);
   return (
-    <div className="moderation-photo-grid">
-      {photos.map((photo) => (
-        <article className="moderation-photo-card" key={photo.id}>
-          <a href={photo.url} target="_blank" rel="noreferrer"><img src={photo.url} alt="Member profile" loading="lazy" /></a>
-          <div><span>{photo.is_avatar ? 'Main profile photo' : 'Gallery photo'}</span><button className="moderation-danger" onClick={() => onRemove(userId, photo)} disabled={busyKey === `photo:${photo.id}`}>{busyKey === `photo:${photo.id}` ? 'Removing…' : 'Remove photo'}</button></div>
-        </article>
-      ))}
-    </div>
+    <>
+      <div className="moderation-photo-grid">
+        {photos.map((photo) => (
+          <article className={`moderation-photo-card ${selectable && photo.id === selectedPhotoId ? 'selected' : ''}`} key={photo.id}>
+            {selectable
+              ? <button type="button" className="moderation-photo-select" onClick={() => onSelectPhoto?.(photo.id)} aria-pressed={photo.id === selectedPhotoId}>
+                  <img src={photo.url} alt="Select member profile image" loading="lazy" />
+                  <span>{photo.is_avatar ? 'Main profile photo' : 'Gallery photo'}{photo.id === selectedPhotoId ? ' · Selected' : ''}</span>
+                </button>
+              : <a href={photo.url} target="_blank" rel="noreferrer"><img src={photo.url} alt="Member profile" loading="lazy" /></a>}
+            {!selectable && <div><span>{photo.is_avatar ? 'Main profile photo' : 'Gallery photo'}</span><button className="moderation-danger" onClick={() => onRemove(userId, photo)} disabled={busyKey === `photo:${photo.id}`}>{busyKey === `photo:${photo.id}` ? 'Removing…' : 'Remove photo'}</button></div>}
+          </article>
+        ))}
+      </div>
+      {selectable && selectedPhoto && <div className="moderation-actions moderation-selected-photo-action"><button className="moderation-danger" onClick={() => onRemove(userId, selectedPhoto)} disabled={busyKey === `photo:${selectedPhoto.id}`}>{busyKey === `photo:${selectedPhoto.id}` ? 'Removing…' : 'Delete selected image'}</button></div>}
+    </>
   );
 }
