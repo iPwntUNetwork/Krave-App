@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 
+const EMPTY_AI_FORM = { name: '', age: '25', gender: 'Female', city: '', showMe: 'everyone', bio: '', interests: '', operatorNotes: '', active: true };
+
 const JAIL_DURATIONS = [
   { label: '1 hour', value: '1' },
   { label: '24 hours', value: '24' },
@@ -45,6 +47,10 @@ export default function AdminPanel({ onClose }) {
   const [photosLoading, setPhotosLoading] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState('');
   const [selectedPhotoId, setSelectedPhotoId] = useState(null);
+  const [aiAgents, setAiAgents] = useState([]);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiForm, setAiForm] = useState(EMPTY_AI_FORM);
+  const [editingAiId, setEditingAiId] = useState(null);
 
   useEffect(() => {
     const previousOverflow = document.body.style.overflow;
@@ -93,6 +99,16 @@ export default function AdminPanel({ onClose }) {
     if (tab === 'accounts' && directoryPage === 0 && !searchedText) loadAllUsers(1);
   }, [tab, directoryPage, searchedText, loadAllUsers]);
 
+  const loadAiAgents = useCallback(async () => {
+    setAiLoading(true);
+    setError('');
+    try { setAiAgents(await api.adminAiAgents()); }
+    catch (err) { setError(err.message || 'Could not load AI profiles.'); }
+    finally { setAiLoading(false); }
+  }, []);
+
+  useEffect(() => { if (tab === 'ai') loadAiAgents(); }, [tab, loadAiAgents]);
+
   const searchUsers = async (event) => {
     event?.preventDefault();
     const query = searchText.trim();
@@ -109,6 +125,72 @@ export default function AdminPanel({ onClose }) {
     try { setUsers(await api.adminUsers(query)); }
     catch (err) { setError(err.message || 'Could not search accounts.'); setUsers([]); }
     finally { setSearching(false); }
+  };
+
+  const resetAiForm = () => { setAiForm(EMPTY_AI_FORM); setEditingAiId(null); };
+
+  const editAiAgent = (agent) => {
+    setEditingAiId(agent.id);
+    setAiForm({
+      name: agent.name || '', age: String(agent.age || 25), gender: agent.gender || '', city: agent.city || '',
+      showMe: agent.show_me || 'everyone', bio: agent.bio || '', interests: (agent.interests || []).join(', '),
+      operatorNotes: agent.operator_notes || '', active: agent.active,
+    });
+    setError('');
+    setNotice('');
+  };
+
+  const saveAiAgent = async (event) => {
+    event.preventDefault();
+    const payload = {
+      ...aiForm,
+      age: Number(aiForm.age),
+      interests: aiForm.interests.split(',').map((item) => item.trim()).filter(Boolean),
+    };
+    setBusyKey(`ai:${editingAiId || 'new'}`);
+    setError('');
+    setNotice('');
+    try {
+      if (editingAiId) await api.adminUpdateAiAgent(editingAiId, payload);
+      else await api.adminCreateAiAgent(payload);
+      await loadAiAgents();
+      setNotice(editingAiId ? 'AI profile updated.' : 'AI profile account created.');
+      resetAiForm();
+    } catch (err) { setError(err.message || 'Could not save the AI profile.'); }
+    finally { setBusyKey(''); }
+  };
+
+  const toggleAiAgent = async (agent) => {
+    setBusyKey(`ai-status:${agent.id}`);
+    setError('');
+    setNotice('');
+    try {
+      const updated = await api.adminUpdateAiAgent(agent.id, { active: !agent.active });
+      setAiAgents((current) => current.map((row) => row.id === agent.id ? updated : row));
+      setNotice(updated.active ? 'AI profile is active in discovery.' : 'AI profile paused; it will no longer appear to new viewers.');
+    } catch (err) { setError(err.message || 'Could not change the AI profile status.'); }
+    finally { setBusyKey(''); }
+  };
+
+  const uploadAiPhoto = async (agentId, event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusyKey(`ai-photo:${agentId}`);
+    setError('');
+    setNotice('');
+    try {
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error('Could not read this image.'));
+        reader.readAsDataURL(file);
+      });
+      const updated = await api.adminUploadAiAgentPhoto(agentId, dataUrl);
+      setAiAgents((current) => current.map((row) => row.id === agentId ? updated : row));
+      setNotice('AI profile photo uploaded.');
+    } catch (err) { setError(err.message || 'Could not upload this AI profile photo.'); }
+    finally { setBusyKey(''); }
   };
 
   const removeUserContent = async (user, field) => {
@@ -154,7 +236,11 @@ export default function AdminPanel({ onClose }) {
       const remaining = await api.adminUserPhotos(userId);
       setPhotos(remaining);
       setSelectedPhotoId(null);
-      if (photo.is_avatar) setUsers((current) => current.map((row) => row.id === userId ? { ...row, avatar_url: remaining[0]?.url || '' } : row));
+      if (photo.is_avatar) {
+        const nextAvatar = remaining[0]?.url || '';
+        setUsers((current) => current.map((row) => row.id === userId ? { ...row, avatar_url: nextAvatar } : row));
+        setAiAgents((current) => current.map((row) => row.id === userId ? { ...row, avatar_url: nextAvatar } : row));
+      }
       setNotice('Photo removed from the profile. Cached copies can take time to expire.');
     } catch (err) { setError(err.message || 'Could not remove this photo.'); }
     finally { setBusyKey(''); }
@@ -279,6 +365,7 @@ export default function AdminPanel({ onClose }) {
         <nav className="moderation-tabs" aria-label="Moderation sections">
           <button className={tab === 'reports' ? 'active' : ''} onClick={() => setTab('reports')}>Reports <span>{openReports}</span></button>
           <button className={tab === 'accounts' ? 'active' : ''} onClick={() => setTab('accounts')}>Accounts</button>
+          <button className={tab === 'ai' ? 'active' : ''} onClick={() => setTab('ai')}>AI agents</button>
           <button className={tab === 'live' ? 'active' : ''} onClick={() => setTab('live')}>Live <span>{liveSessions.length}</span></button>
           <button className={tab === 'requests' ? 'active' : ''} onClick={() => setTab('requests')}>Support inbox</button>
         </nav>
@@ -416,6 +503,55 @@ export default function AdminPanel({ onClose }) {
               )}
 
               {directoryMode && users.length < directoryTotal && <button type="button" className="btn-ghost moderation-load-more" onClick={() => loadAllUsers(directoryPage + 1, true)} disabled={directoryLoading}>{directoryLoading ? 'Loading…' : `Load more users (${users.length} of ${directoryTotal})`}</button>}
+            </>
+          )}
+
+          {!loading && tab === 'ai' && (
+            <>
+              <div className="moderation-section-heading"><div><h3>AI agent accounts</h3><p>Create and maintain clearly disclosed AI profile accounts.</p></div></div>
+              <div className="moderation-ai-notice"><strong>Manual profile mode</strong><span>These are profile accounts only. The system generates a random non-login credential, so no email or password is needed. No model is connected; AI accounts do not automatically swipe or reply. People must opt in before AI profiles appear or can be messaged.</span></div>
+              {aiLoading && <div className="moderation-loading"><span className="moderation-spinner" /> Loading AI profiles…</div>}
+              {!aiLoading && aiAgents.length === 0 && <div className="moderation-empty"><strong>No AI profiles yet</strong><p>Create an account profile below. The public profile will be labeled AI.</p></div>}
+              {!aiLoading && aiAgents.length > 0 && <div className="moderation-list">
+                {aiAgents.map((agent) => (
+                  <article className="moderation-card" key={agent.id}>
+                    <div className="moderation-card-top"><span className={`moderation-status ${agent.active ? 'closed' : 'open'}`}>{agent.active ? 'Active' : 'Paused'}</span><time>AI profile · #{agent.id}</time></div>
+                    <div className="moderation-ai-agent-heading">
+                      {agent.avatar_url ? <img src={agent.avatar_url} alt={`${agent.name} profile`} /> : <div className="moderation-ai-avatar-fallback">{agent.name?.[0] || 'AI'}</div>}
+                      <div className="moderation-member-meta"><strong>{agent.name}, {agent.age}</strong><span>{agent.gender || 'Gender not specified'} · {agent.city || 'Location not set'}</span></div>
+                      <span className="ai-profile-badge">AI PROFILE</span>
+                    </div>
+                    {agent.bio && <p className="moderation-ai-bio">{agent.bio}</p>}
+                    {agent.operator_notes && <p className="moderation-ai-notes"><strong>Private notes:</strong> {agent.operator_notes}</p>}
+                    <div className="moderation-actions">
+                      <button className="btn-ghost" onClick={() => editAiAgent(agent)}>Edit account setup</button>
+                      <button className="btn-ghost" onClick={() => togglePhotos(agent.id)} disabled={photosLoading}>{photosFor === agent.id ? 'Hide photos' : 'Review photos'}</button>
+                      <label className="moderation-ai-upload">{busyKey === `ai-photo:${agent.id}` ? 'Uploading…' : 'Add photo'}<input type="file" accept="image/*" onChange={(event) => uploadAiPhoto(agent.id, event)} disabled={busyKey === `ai-photo:${agent.id}`} /></label>
+                      <button className={agent.active ? 'moderation-danger' : 'moderation-success'} onClick={() => toggleAiAgent(agent)} disabled={busyKey === `ai-status:${agent.id}`}>{busyKey === `ai-status:${agent.id}` ? 'Saving…' : agent.active ? 'Pause profile' : 'Activate profile'}</button>
+                    </div>
+                    {photosFor === agent.id && <PhotoReview userId={agent.id} photos={photos} loading={photosLoading} busyKey={busyKey} onRemove={removePhoto} />}
+                  </article>
+                ))}
+              </div>}
+              <form className="moderation-ai-form" onSubmit={saveAiAgent}>
+                <h4>{editingAiId ? `Edit AI account #${editingAiId}` : 'Set up an AI agent account'}</h4>
+                <p>Configure the public profile and private operator notes. The private notes are not shown to members and are not sent to a model.</p>
+                <div className="moderation-ai-fields">
+                  <label>Display name<input value={aiForm.name} maxLength={60} onChange={(event) => setAiForm({ ...aiForm, name: event.target.value })} required /></label>
+                  <label>Age<input type="number" min="18" max="99" step="1" value={aiForm.age} onChange={(event) => setAiForm({ ...aiForm, age: event.target.value })} required /></label>
+                  <label>Gender<select value={aiForm.gender} onChange={(event) => setAiForm({ ...aiForm, gender: event.target.value })}><option value="">Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label>
+                  <label>Show me<select value={aiForm.showMe} onChange={(event) => setAiForm({ ...aiForm, showMe: event.target.value })}><option value="everyone">Everyone</option><option value="women">Women</option><option value="men">Men</option><option value="nonbinary">Non-binary people</option></select></label>
+                  <label className="moderation-ai-wide">Suburb / city<input value={aiForm.city} maxLength={80} onChange={(event) => setAiForm({ ...aiForm, city: event.target.value })} placeholder="For example, Melbourne" required /></label>
+                  <label className="moderation-ai-wide">About me<textarea value={aiForm.bio} maxLength={1000} rows={4} onChange={(event) => setAiForm({ ...aiForm, bio: event.target.value })} placeholder="Visible to people who opt in to AI profiles" /></label>
+                  <label className="moderation-ai-wide">Interests <small>Comma-separated, up to 20</small><input value={aiForm.interests} onChange={(event) => setAiForm({ ...aiForm, interests: event.target.value })} placeholder="Music, food, travel" /></label>
+                  <label className="moderation-ai-wide">Private operator notes<textarea value={aiForm.operatorNotes} maxLength={5000} rows={4} onChange={(event) => setAiForm({ ...aiForm, operatorNotes: event.target.value })} placeholder="Manual reference only. Not visible to users and not used for automated replies." /></label>
+                  <label className="moderation-ai-active"><input type="checkbox" checked={aiForm.active} onChange={(event) => setAiForm({ ...aiForm, active: event.target.checked })} /><span>Show this AI profile to opted-in members</span></label>
+                </div>
+                <div className="moderation-actions">
+                  <button className="moderation-primary" type="submit" disabled={busyKey === `ai:${editingAiId || 'new'}`}>{busyKey === `ai:${editingAiId || 'new'}` ? 'Saving…' : editingAiId ? 'Save account setup' : 'Create AI account'}</button>
+                  {editingAiId && <button className="btn-ghost" type="button" onClick={resetAiForm} disabled={busyKey.startsWith('ai:')}>Cancel editing</button>}
+                </div>
+              </form>
             </>
           )}
 
