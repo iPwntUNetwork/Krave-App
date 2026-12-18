@@ -479,6 +479,7 @@ async function publicUser(u, opts = {}) {
     name: u.name,
     age: u.age,
     gender: u.gender,
+    is_ai: Boolean(Number(u.is_ai)),
     bio: u.bio,
     interests,
     city: u.city,
@@ -494,6 +495,7 @@ async function publicUser(u, opts = {}) {
   if (isSelf) {
     out.show_me = u.show_me || 'everyone';
     out.is_hidden_from_discover = Boolean(u.is_hidden_from_discover);
+    out.allow_ai_profiles = Number(u.allow_ai_profiles) === 1;
   }
   return out;
 }
@@ -1231,7 +1233,7 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   const rows = await db.all(
     `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
      FROM users
-     WHERE LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?
+     WHERE is_ai = 0 AND (LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?)
      ORDER BY created_at DESC LIMIT 50`,
     [pattern, pattern, query]
   );
@@ -1251,10 +1253,10 @@ app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
   const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
   const pageSize = Math.max(1, Math.min(100, Number.parseInt(req.query.limit, 10) || 50));
   const [count, rows] = await Promise.all([
-    db.get('SELECT COUNT(*) AS total FROM users'),
+    db.get('SELECT COUNT(*) AS total FROM users WHERE is_ai = 0'),
     db.all(
       `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
-       FROM users ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+       FROM users WHERE is_ai = 0 ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
       [pageSize, (page - 1) * pageSize]
     ),
   ]);
@@ -1273,6 +1275,129 @@ app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
     page,
     pageSize,
   });
+}));
+
+function parseAiAgentInterests(value) {
+  const source = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(source.map((item) => String(item).trim().slice(0, 40)).filter(Boolean))].slice(0, 20);
+}
+
+function serializeAiAgent(user) {
+  let interests = [];
+  try { interests = JSON.parse(user.interests || '[]'); } catch { interests = []; }
+  return {
+    id: Number(user.id),
+    is_ai: true,
+    name: user.name,
+    age: Number(user.age),
+    gender: user.gender || '',
+    show_me: user.show_me || 'everyone',
+    bio: user.bio || '',
+    interests,
+    city: user.city || '',
+    avatar_url: safeMediaUrl(user.avatar_url),
+    operator_notes: user.ai_operator_notes || '',
+    active: Number(user.is_hidden_from_discover) !== 1,
+    created_at: isoTime(user.created_at),
+  };
+}
+
+app.get('/api/admin/ai-agents', adminAuth, ah(async (req, res) => {
+  const rows = await db.all(
+    `SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at
+     FROM users WHERE is_ai = 1 ORDER BY created_at DESC, id DESC`
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(rows.map(serializeAiAgent));
+}));
+
+app.post('/api/admin/ai-agents', adminAuth, writeLimiter, ah(async (req, res) => {
+  const body = req.body || {};
+  const name = String(body.name || '').trim().slice(0, 60);
+  const age = Number(body.age);
+  const gender = String(body.gender || '').trim().slice(0, 30);
+  const cityInput = String(body.city || '').trim().slice(0, 80);
+  const bio = String(body.bio || '').trim().slice(0, 1000);
+  const operatorNotes = String(body.operatorNotes || '').trim().slice(0, 5000);
+  const interests = parseAiAgentInterests(body.interests);
+  const showMe = ['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe) ? body.showMe : 'everyone';
+  if (!name) return res.status(400).json({ error: 'Add a display name for the AI profile' });
+  if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: 'Age must be an integer from 18 to 99' });
+  if (!['', 'female', 'male', 'non-binary'].includes(gender.toLowerCase())) return res.status(400).json({ error: 'Choose a supported gender or leave it unspecified' });
+  if (body.showMe != null && !['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe)) return res.status(400).json({ error: 'Choose a valid audience preference' });
+  if (body.active != null && typeof body.active !== 'boolean') return res.status(400).json({ error: 'Active must be true or false' });
+  if (!cityInput) return res.status(400).json({ error: 'Add a suburb or city for the AI profile' });
+  const location = await resolveLocation({ city: cityInput });
+  if (location.error) return res.status(400).json({ error: location.error });
+  const privateEmail = `agent-${crypto.randomBytes(18).toString('hex')}@managed.krave.invalid`;
+  const neverUsedPassword = crypto.randomBytes(48).toString('base64url');
+  const passwordHash = bcrypt.hashSync(neverUsedPassword, BCRYPT_ROUNDS);
+  const result = await db.run(
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, is_ai, allow_ai_profiles, ai_operator_notes, is_hidden_from_discover)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)` ,
+    [privateEmail, passwordHash, name, age, gender, bio, JSON.stringify(interests), location.lat, location.lng, location.city, showMe, operatorNotes, body.active === false ? 1 : 0]
+  );
+  const created = await db.get(
+    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at FROM users WHERE id = ?',
+    [result.lastInsertRowid]
+  );
+  res.status(201).json(serializeAiAgent(created));
+}));
+
+app.patch('/api/admin/ai-agents/:id', adminAuth, writeLimiter, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  const current = await db.get('SELECT * FROM users WHERE id = ? AND is_ai = 1', [id]);
+  if (!current) return res.status(404).json({ error: 'AI profile not found' });
+  const body = req.body || {};
+  const name = body.name == null ? current.name : String(body.name).trim().slice(0, 60);
+  const age = body.age == null ? Number(current.age) : Number(body.age);
+  const gender = body.gender == null ? current.gender : String(body.gender).trim().slice(0, 30);
+  const bio = body.bio == null ? current.bio : String(body.bio).trim().slice(0, 1000);
+  const cityInput = body.city == null ? current.city : String(body.city).trim().slice(0, 80);
+  const interests = body.interests == null ? parseAiAgentInterests(current.interests) : parseAiAgentInterests(body.interests);
+  const operatorNotes = body.operatorNotes == null ? (current.ai_operator_notes || '') : String(body.operatorNotes).trim().slice(0, 5000);
+  const showMe = body.showMe == null ? (current.show_me || 'everyone') : (['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe) ? body.showMe : 'everyone');
+  if (!name) return res.status(400).json({ error: 'Add a display name for the AI profile' });
+  if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: 'Age must be an integer from 18 to 99' });
+  if (!['', 'female', 'male', 'non-binary'].includes(gender.toLowerCase())) return res.status(400).json({ error: 'Choose a supported gender or leave it unspecified' });
+  if (body.showMe != null && !['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe)) return res.status(400).json({ error: 'Choose a valid audience preference' });
+  if (!cityInput) return res.status(400).json({ error: 'Add a suburb or city for the AI profile' });
+  const cityChanged = body.city != null && cityInput !== String(current.city || '');
+  const location = cityChanged ? await resolveLocation({ city: cityInput }) : { city: current.city, lat: current.lat, lng: current.lng };
+  if (location.error) return res.status(400).json({ error: location.error });
+  if (body.active != null && typeof body.active !== 'boolean') return res.status(400).json({ error: 'Active must be true or false' });
+  const active = body.active == null ? Number(current.is_hidden_from_discover) !== 1 : body.active;
+  await db.run(
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, city = ?, lat = ?, lng = ?, show_me = ?, ai_operator_notes = ?, is_hidden_from_discover = ?
+     WHERE id = ? AND is_ai = 1`,
+    [name, age, gender, bio, JSON.stringify(interests), location.city, location.lat, location.lng, showMe, operatorNotes, active ? 0 : 1, id]
+  );
+  const updated = await db.get(
+    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at FROM users WHERE id = ?',
+    [id]
+  );
+  res.json(serializeAiAgent(updated));
+}));
+
+app.post('/api/admin/ai-agents/:id/photos', adminAuth, writeLimiter, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  const agent = await db.get('SELECT id, avatar_url FROM users WHERE id = ? AND is_ai = 1', [id]);
+  if (!agent) return res.status(404).json({ error: 'AI profile not found' });
+  const { dataUrl } = req.body || {};
+  const count = Number((await db.get('SELECT COUNT(*) AS c FROM photos WHERE user_id = ?', [id])).c);
+  if (count >= MAX_PHOTOS) return res.status(400).json({ error: `This profile can have up to ${MAX_PHOTOS} photos` });
+  try {
+    const url = await storage.savePhoto(id, dataUrl);
+    await db.run('INSERT INTO photos (user_id, url, position) VALUES (?, ?, ?)', [id, url, count]);
+    if (!agent.avatar_url) await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [url, id]);
+    const updated = await db.get('SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at FROM users WHERE id = ?', [id]);
+    res.status(201).json(serializeAiAgent(updated));
+  } catch (error) {
+    const status = error.statusCode === 400 || error.status === 413 ? (error.status || 400) : 503;
+    res.status(status).json({ error: status < 500 ? error.message : 'Photo storage is temporarily unavailable' });
+  }
 }));
 
 app.post('/api/admin/users/:id/remove-content', adminAuth, writeLimiter, ah(async (req, res) => {
@@ -1611,7 +1736,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
-  const { name, age, gender, bio, interests, lat, lng, city, show_me, is_hidden_from_discover } = req.body || {};
+  const { name, age, gender, bio, interests, lat, lng, city, show_me, is_hidden_from_discover, allow_ai_profiles } = req.body || {};
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
 
@@ -1621,6 +1746,9 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   }
   if ((lat != null && lat !== '' && !Number.isFinite(Number(lat))) || (lng != null && lng !== '' && !Number.isFinite(Number(lng)))) {
     return res.status(400).json({ error: 'Invalid coordinates' });
+  }
+  if (allow_ai_profiles != null && typeof allow_ai_profiles !== 'boolean') {
+    return res.status(400).json({ error: 'AI profile consent must be true or false' });
   }
 
   let nextCity = city != null ? String(city).trim().slice(0, 80) : me.city;
@@ -1641,7 +1769,7 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   }
 
   await db.run(
-    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?, is_hidden_from_discover = ?
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?, is_hidden_from_discover = ?, allow_ai_profiles = ?
      WHERE id = ?`,
     [
       name ?? me.name,
@@ -1655,11 +1783,19 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
       safeMediaUrl(me.avatar_url),
       show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : (me.show_me || 'everyone'),
       is_hidden_from_discover === true ? 1 : is_hidden_from_discover === false ? 0 : (me.is_hidden_from_discover ? 1 : 0),
+      allow_ai_profiles === true ? 1 : allow_ai_profiles === false ? 0 : (Number(me.allow_ai_profiles) === 1 ? 1 : 0),
       me.id,
     ]
   );
   const updated = await db.get('SELECT * FROM users WHERE id = ?', [me.id]);
   res.json(await publicUser(updated, { self: true }));
+}));
+
+app.put('/api/ai-profile-preferences', auth, writeLimiter, ah(async (req, res) => {
+  const { allowAiProfiles } = req.body || {};
+  if (typeof allowAiProfiles !== 'boolean') return res.status(400).json({ error: 'Choose whether AI profiles are enabled' });
+  await db.run('UPDATE users SET allow_ai_profiles = ? WHERE id = ?', [allowAiProfiles ? 1 : 0, req.user.id]);
+  res.json({ allow_ai_profiles: allowAiProfiles });
 }));
 
 app.get('/api/users/:id', auth, ah(async (req, res) => {
@@ -1668,6 +1804,8 @@ app.get('/api/users/:id', auth, ah(async (req, res) => {
   const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
   if (!u) return res.status(404).json({ error: 'User not found' });
   const self = id === req.user.id;
+  const viewer = self ? null : await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
+  if (!self && u.is_ai && Number(viewer?.allow_ai_profiles) !== 1) return res.status(404).json({ error: 'Profile not available' });
   // Profiles are only directly addressable by their owner or an existing match.
   if (!self && !(await isMatch(req.user.id, id))) return res.status(404).json({ error: 'User not found' });
   const blocked = await blockedIds(req.user.id);
@@ -1729,7 +1867,7 @@ app.get('/api/discover', auth, ah(async (req, res) => {
   };
 
   const candidates = all.filter(
-    (u) => !u.is_hidden_from_discover && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
+    (u) => !u.is_hidden_from_discover && (!u.is_ai || Number(me.allow_ai_profiles) === 1) && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
   );
 
   const result = [];
@@ -1760,6 +1898,7 @@ app.get('/api/nearby', auth, ah(async (req, res) => {
   const nearby = [];
   for (const user of users) {
     if (user.is_hidden_from_discover || blocked.has(user.id)) continue;
+    if (user.is_ai && Number(me.allow_ai_profiles) !== 1) continue;
     if (!showMeAllows(me.show_me, user.gender) || !showMeAllows(user.show_me, me.gender)) continue;
     if (user.age != null && (user.age < minAge || user.age > maxAge)) continue;
     if (user.lat == null || user.lng == null) continue;
@@ -1818,6 +1957,10 @@ async function checkConversationSend(senderId, receiverId) {
   if (!Number.isInteger(receiverId) || receiverId < 1) return { status: 404, error: 'Profile not available' };
   const target = await db.get('SELECT * FROM users WHERE id = ?', [receiverId]);
   if (!target) return { status: 404, error: 'Profile not available' };
+  if (target.is_ai) {
+    const sender = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [senderId]);
+    if (Number(sender?.allow_ai_profiles) !== 1) return { status: 403, error: 'Opt in to AI profiles in your Profile settings before messaging this account.' };
+  }
   if (senderId === receiverId) return { status: 400, error: 'You cannot message yourself' };
   if ((await blockedIds(senderId)).has(receiverId)) return { status: 403, error: 'You cannot message this person' };
   const matched = await isMatch(senderId, receiverId);
@@ -1886,6 +2029,10 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   if (!['like', 'pass'].includes(type)) return res.status(400).json({ error: 'Invalid swipe type' });
   const target = await db.get('SELECT * FROM users WHERE id = ?', [parseInt(userId)]);
   if (!target || target.is_hidden_from_discover) return res.status(404).json({ error: 'Profile not available' });
+  if (target.is_ai) {
+    const viewer = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
+    if (Number(viewer?.allow_ai_profiles) !== 1) return res.status(403).json({ error: 'Opt in to AI profiles in your Profile settings before interacting with this account.' });
+  }
   if (target.id === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself' });
   if ((await blockedIds(req.user.id)).has(target.id)) return res.status(403).json({ error: 'You have blocked this user' });
 
@@ -2209,6 +2356,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
   const results = [];
   for (const u of all) {
     if (blocked.has(u.id) || u.is_hidden_from_discover) continue;
+    if (u.is_ai && Number(me.allow_ai_profiles) !== 1) continue;
     if (!showMeAllows(me.show_me, u.gender)) continue;
     if (!showMeAllows(u.show_me, me.gender)) continue;
     if (u.age != null && (u.age < minAge || u.age > maxAge)) continue;
@@ -2254,7 +2402,10 @@ app.get('/api/search', auth, ah(async (req, res) => {
 
 // GET /api/interests — popular interests for the filter chips
 app.get('/api/interests', auth, ah(async (req, res) => {
-  const rows = await db.all('SELECT interests FROM users');
+  const viewer = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
+  const rows = Number(viewer?.allow_ai_profiles) === 1
+    ? await db.all('SELECT interests FROM users')
+    : await db.all('SELECT interests FROM users WHERE is_ai = 0');
   const counts = new Map();
   for (const r of rows) {
     let list = [];

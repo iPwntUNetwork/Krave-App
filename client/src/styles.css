@@ -1996,3 +1996,42 @@ body { background: #0d0f0c; color: var(--text); }
   .live-host-card, .live-room-card, .live-session-card, .live-empty { padding: 13px; }
   .live-controls > button { flex-basis: 100%; }
 }
+
+/* ---------- disclosed AI profiles and manual agent setup ---------- */
+.ai-profile-badge { display: inline-flex; align-items: center; width: fit-content; margin-left: 7px; padding: 3px 7px; border: 1px solid rgba(196,170,120,.55); border-radius: 999px; color: #e2cfaa; background: rgba(196,170,120,.13); font-size: 9px; font-weight: 900; letter-spacing: .06em; vertical-align: middle; }
+.ai-profile-disclosure { margin: 7px 0 0; color: #d6c08e; font-size: 12px; line-height: 1.45; }
+.ai-consent-settings { display: grid; gap: 9px; margin: 18px 0; padding: 15px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2); }
+.ai-consent-settings h3 { margin: 0; font-size: 16px; }
+.ai-consent-settings > p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.ai-consent-toggle { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0 0; cursor: pointer; }
+.ai-consent-toggle input, .moderation-ai-active input { flex: 0 0 auto; width: 19px; height: 19px; margin: 2px 0 0; accent-color: var(--primary); }
+.ai-consent-toggle span { display: grid; gap: 4px; }
+.ai-consent-toggle strong { font-size: 13px; }
+.ai-consent-toggle small, .ai-consent-message { color: var(--muted); font-size: 11px; line-height: 1.45; }
+.moderation-ai-notice { display: grid; gap: 4px; margin: 12px 0; padding: 12px; border: 1px solid rgba(196,170,120,.3); border-radius: 11px; color: #e2cfaa; background: rgba(196,170,120,.08); font-size: 12px; line-height: 1.5; }
+.moderation-ai-notice span { color: var(--muted); }
+.moderation-ai-form { display: grid; gap: 11px; margin-top: 18px; padding: 15px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); }
+.moderation-ai-form h4 { margin: 0; font-size: 16px; }
+.moderation-ai-form > p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.moderation-ai-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.moderation-ai-fields label { display: grid; gap: 5px; color: var(--muted); font-size: 11px; font-weight: 700; }
+.moderation-ai-fields input:not([type=checkbox]), .moderation-ai-fields select, .moderation-ai-fields textarea { box-sizing: border-box; width: 100%; min-height: 40px; padding: 9px 10px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: #202027; font: inherit; font-weight: 400; }
+.moderation-ai-fields textarea { resize: vertical; line-height: 1.45; }
+.moderation-ai-fields small { color: var(--muted); font-size: 10px; font-weight: 400; }
+.moderation-ai-wide { grid-column: 1 / -1; }
+.moderation-ai-active { grid-column: 1 / -1; display: flex !important; align-items: flex-start; gap: 9px; cursor: pointer; }
+.moderation-ai-active span { padding-top: 2px; color: var(--text); font-size: 12px; }
+.moderation-ai-agent-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.moderation-ai-agent-heading img, .moderation-ai-avatar-fallback { flex: 0 0 54px; width: 54px; height: 54px; border-radius: 12px; object-fit: cover; background: #25252b; }
+.moderation-ai-avatar-fallback { display: grid; place-items: center; color: #e2cfaa; font-weight: 800; }
+.moderation-ai-agent-heading .moderation-member-meta { flex: 1; }
+.moderation-ai-upload { position: relative; display: inline-flex; align-items: center; min-height: 36px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); background: var(--surface); font-size: 11px; font-weight: 700; cursor: pointer; }
+.moderation-ai-upload input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.moderation-ai-upload:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.moderation-ai-bio, .moderation-ai-notes { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.moderation-ai-notes { padding: 9px; border-radius: 8px; background: rgba(255,255,255,.04); }
+.card-title .ai-profile-badge, .sheet-name .ai-profile-badge { vertical-align: baseline; }
+@media (max-width: 520px) {
+  .moderation-ai-fields { grid-template-columns: 1fr; }
+  .moderation-ai-wide, .moderation-ai-active { grid-column: auto; }
+}
