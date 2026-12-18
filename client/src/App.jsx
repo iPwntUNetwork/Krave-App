@@ -1663,6 +1663,7 @@ function decodeVapidKey(base64String) {
 
 function NotificationSettings({ onPreferencesChange }) {
   const [config, setConfig] = useState(null);
+  const [configLoadError, setConfigLoadError] = useState(false);
   const [preferences, setPreferences] = useState({ inApp: true, email: false });
   const [emailAvailable, setEmailAvailable] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
@@ -1675,15 +1676,29 @@ function NotificationSettings({ onPreferencesChange }) {
 
   useEffect(() => {
     let alive = true;
-    Promise.all([api.notificationPreferences(), api.pushConfig()]).then(async ([prefs, nextConfig]) => {
+    // Keep push availability independent from preferences and service-worker
+    // status: a failure in either must not make configured VAPID look disabled.
+    api.pushConfig().then((nextConfig) => {
+      if (alive) {
+        setConfig(nextConfig);
+        setConfigLoadError(false);
+      }
+    }).catch(() => {
+      if (alive) {
+        setConfig(null);
+        setConfigLoadError(true);
+      }
+    });
+    api.notificationPreferences().then(async (prefs) => {
       if (!alive) return;
       setPreferences({ inApp: prefs.inApp, email: prefs.email });
       setEmailAvailable(prefs.emailAvailable);
-      setConfig(nextConfig);
       const registration = supported ? await navigator.serviceWorker.ready.catch(() => null) : null;
-      const subscription = await registration?.pushManager?.getSubscription();
+      const subscription = registration?.pushManager
+        ? await registration.pushManager.getSubscription().catch(() => null)
+        : null;
       if (alive) setSubscribed(Boolean(subscription) && Boolean(prefs.push) && Boolean(prefs.pushSubscribed));
-    }).catch(() => { if (alive) setConfig({ enabled: false }); });
+    }).catch(() => {});
     return () => { alive = false; };
   }, [supported]);
 
@@ -1707,7 +1722,9 @@ function NotificationSettings({ onPreferencesChange }) {
     setMessage('');
     try {
       if (!supported) throw new Error('Push notifications are not supported by this browser.');
-      if (!config?.enabled || !config.publicKey) throw new Error('Browser push is not configured on the KRAVE server yet.');
+      if (configLoadError) throw new Error('Could not check push setup. Reload KRAVE and try again.');
+      if (!config) throw new Error('Checking push setup. Please try again in a moment.');
+      if (!config.enabled || !config.publicKey) throw new Error('Browser push is not configured on the KRAVE server yet.');
       if (Notification.permission === 'denied') throw new Error('Notifications are blocked in browser settings. Allow them for KRAVE, then try again.');
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') throw new Error('Allow notifications in the browser prompt to enable push alerts.');
