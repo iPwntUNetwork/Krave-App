@@ -1737,11 +1737,11 @@ function NotificationSettings({ onPreferencesChange }) {
         <span><strong>In-app alerts</strong><small>Show live message and safety-report alerts while KRAVE is open. Match celebrations still appear when you make a match.</small></span>
       </label>
       <label className="notification-option">
-        <input type="checkbox" checked={subscribed} onChange={(e) => e.target.checked ? enablePush() : disablePush()} disabled={busy || !supported || !config?.enabled} />
+        <input type="checkbox" checked={subscribed} onChange={(e) => e.target.checked ? enablePush() : disablePush()} disabled={busy} />
         <span><strong>Browser/device push</strong><small>{!supported ? 'Not supported by this browser.' : !config?.enabled ? 'Push setup is pending on the KRAVE server.' : 'Receive message, match, and (for admins) report alerts when KRAVE is in the background.'}</small></span>
       </label>
       <label className="notification-option">
-        <input type="checkbox" checked={preferences.email} onChange={(e) => savePreferences({ ...preferences, email: e.target.checked })} disabled={busy || !emailAvailable} />
+        <input type="checkbox" checked={preferences.email} onChange={(e) => savePreferences({ ...preferences, email: e.target.checked })} disabled={busy} />
         <span><strong>Email notifications</strong><small>{emailAvailable ? 'Generic message, match, and (for admins) report alerts. Limited to one email per alert type every 15 minutes.' : 'Requires a verified email address and configured email delivery.'}</small></span>
       </label>
       {iosDevice && <small className="notification-settings-hint">On iPhone or iPad, add KRAVE to your Home Screen before enabling push.</small>}

@@ -20,7 +20,7 @@ Email notifications use the already configured `RESEND_API_KEY` and verified `EM
 4. Restart the app so it loads the keys:
 
    ```bash
-   docker compose up -d
+   docker compose up -d --force-recreate app
    docker compose logs --tail=40 app
    ```
 

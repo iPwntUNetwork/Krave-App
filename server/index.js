@@ -1229,7 +1229,7 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters or a user ID to search' });
   const pattern = `%${query.toLowerCase()}%`;
   const rows = await db.all(
-    `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at
+    `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
      FROM users
      WHERE LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?
      ORDER BY created_at DESC LIMIT 50`,
@@ -1237,7 +1237,10 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   );
   res.json(rows.map((user) => ({
     ...user,
+    avatar_url: safeMediaUrl(user.avatar_url),
     created_at: isoTime(user.created_at),
+    last_active: isoTime(user.last_active),
+    online: onlineUsers.has(Number(user.id)),
     ban_until: isoTime(user.ban_until),
     is_banned: accountIsSuspended(user),
     is_admin: isAdminUser(user),
@@ -1250,7 +1253,7 @@ app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
   const [count, rows] = await Promise.all([
     db.get('SELECT COUNT(*) AS total FROM users'),
     db.all(
-      `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at
+      `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
        FROM users ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
       [pageSize, (page - 1) * pageSize]
     ),
@@ -1258,7 +1261,10 @@ app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
   res.json({
     users: rows.map((user) => ({
       ...user,
+      avatar_url: safeMediaUrl(user.avatar_url),
       created_at: isoTime(user.created_at),
+      last_active: isoTime(user.last_active),
+      online: onlineUsers.has(Number(user.id)),
       ban_until: isoTime(user.ban_until),
       is_banned: accountIsSuspended(user),
       is_admin: isAdminUser(user),
@@ -1269,25 +1275,18 @@ app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
   });
 }));
 
-app.patch('/api/admin/users/:id/profile-text', adminAuth, writeLimiter, ah(async (req, res) => {
+app.post('/api/admin/users/:id/remove-content', adminAuth, writeLimiter, ah(async (req, res) => {
   const userId = Number(req.params.id);
-  if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id) {
-    return res.status(400).json({ error: 'Choose a valid non-admin member account' });
+  const field = req.body?.field;
+  if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id || !['name', 'bio'].includes(field)) {
+    return res.status(400).json({ error: 'Choose a valid member and content field' });
   }
   const target = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [userId]);
   if (!target) return res.status(404).json({ error: 'User not found' });
-  if (isAdminUser(target)) return res.status(403).json({ error: 'Moderator accounts cannot be edited from this panel' });
-  const rawName = req.body?.name;
-  const rawBio = req.body?.bio;
-  if (typeof rawName !== 'string' || typeof rawBio !== 'string') {
-    return res.status(400).json({ error: 'A display name and bio are required' });
-  }
-  const name = rawName.trim();
-  const bio = rawBio.trim();
-  if (!name || name.length > 60) return res.status(400).json({ error: 'Display name must be between 1 and 60 characters' });
-  if (bio.length > 1000) return res.status(400).json({ error: 'Bio must be 1000 characters or fewer' });
-  await db.run('UPDATE users SET name = ?, bio = ? WHERE id = ?', [name, bio, userId]);
-  res.json({ ok: true, id: userId, name, bio });
+  if (isAdminUser(target)) return res.status(403).json({ error: 'Moderator accounts cannot be changed from this panel' });
+  const column = field === 'name' ? 'name' : 'bio';
+  await db.run(`UPDATE users SET ${column} = ? WHERE id = ?`, ['[content removed]', userId]);
+  res.json({ ok: true, id: userId, field, value: '[content removed]' });
 }));
 
 app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
@@ -1296,17 +1295,28 @@ app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
   const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
   if (!user) return res.status(404).json({ error: 'User not found' });
   const photos = await db.all('SELECT id, url, position FROM photos WHERE user_id = ? ORDER BY position, id', [userId]);
-  res.json(photos.map((photo) => ({ ...photo, is_avatar: photo.url === user.avatar_url })));
+  const listed = photos.map((photo) => ({ ...photo, url: safeMediaUrl(photo.url), is_avatar: photo.url === user.avatar_url }));
+  if (user.avatar_url && !photos.some((photo) => photo.url === user.avatar_url)) {
+    listed.unshift({ id: 0, url: safeMediaUrl(user.avatar_url), position: -1, is_avatar: true, legacy_avatar: true });
+  }
+  res.json(listed);
 }));
 
 app.delete('/api/admin/users/:id/photos/:photoId', adminAuth, ah(async (req, res) => {
   const userId = Number(req.params.id);
   const photoId = Number(req.params.photoId);
-  if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(photoId) || photoId < 1) {
+  if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(photoId) || photoId < 0) {
     return res.status(400).json({ error: 'Invalid user or photo id' });
   }
   const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if (photoId === 0) {
+    if (!user.avatar_url) return res.status(404).json({ error: 'Profile image not found' });
+    await storage.deletePhoto(user.avatar_url);
+    const next = await db.get('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id LIMIT 1', [userId]);
+    await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [next ? next.url : '', userId]);
+    return res.json({ ok: true });
+  }
   const photo = await db.get('SELECT id, url FROM photos WHERE id = ? AND user_id = ?', [photoId, userId]);
   if (!photo) return res.status(404).json({ error: 'Photo not found' });
   await storage.deletePhoto(photo.url);
