@@ -1756,6 +1756,26 @@ function NotificationSettings({ onPreferencesChange }) {
 }
 
 // ---------------- AI profile consent ----------------
+function ThemeSettings({ theme, onThemeChange }) {
+  return (
+    <section className="theme-settings">
+      <div className="theme-settings-heading"><h3>Theme</h3><p>Choose the look for KRAVE on this device.</p></div>
+      <div className="theme-options" role="group" aria-label="Choose app theme">
+        <button type="button" className={`theme-option ${theme === 'classic' ? 'selected' : ''}`} onClick={() => onThemeChange('classic')} aria-pressed={theme === 'classic'}>
+          <span className="theme-preview theme-preview-classic"><i /><i /><i /></span>
+          <span><strong>Classic</strong><small>Current dark palette with electric-blue accents</small></span>
+          {theme === 'classic' && <span className="theme-selected-mark" aria-hidden="true">✓</span>}
+        </button>
+        <button type="button" className={`theme-option ${theme === 'neon' ? 'selected' : ''}`} onClick={() => onThemeChange('neon')} aria-pressed={theme === 'neon'}>
+          <span className="theme-preview theme-preview-neon"><i /><i /><i /></span>
+          <span><strong>Neon club</strong><small>Purple-blue glow with pink-coral highlights</small></span>
+          {theme === 'neon' && <span className="theme-selected-mark" aria-hidden="true">✓</span>}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function AIProfileConsent({ me, onUpdate }) {
   const [enabled, setEnabled] = useState(Boolean(me.allow_ai_profiles));
   const [busy, setBusy] = useState(false);
@@ -1791,7 +1811,7 @@ function AIProfileConsent({ me, onUpdate }) {
 }
 
 // ---------------- Profile ----------------
-function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange }) {
+function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange, theme, onThemeChange }) {
   const [legal, setLegal] = useState(null);
   const [maxPhotos, setMaxPhotos] = useState(6);
   const [privateMediaEnabled, setPrivateMediaEnabled] = useState(false);
@@ -2071,6 +2091,7 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
       </section>
       <input ref={privatePhotoRef} type="file" accept="image/*" className="hidden-input" onChange={uploadPrivatePhoto} />
       <NotificationSettings onPreferencesChange={onNotificationPreferencesChange} />
+      <ThemeSettings theme={theme} onThemeChange={onThemeChange} />
       <AIProfileConsent me={me} onUpdate={onUpdate} />
       <section className="passkey-settings">
         <div className="gallery-head"><span>Passkeys</span><span className="gallery-count">{passkeys.length}/10</span></div>
@@ -2149,6 +2170,17 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
 
 // ---------------- App root ----------------
 export default function App() {
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('krave-theme') === 'neon' ? 'neon' : 'classic'; } catch { return 'classic'; }
+  });
+  const changeTheme = (next) => {
+    const value = next === 'neon' ? 'neon' : 'classic';
+    setTheme(value);
+    try { localStorage.setItem('krave-theme', value); } catch { /* storage may be unavailable */ }
+  };
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
   const publicLegalKind = window.location.pathname === '/privacy' ? 'privacy' : window.location.pathname === '/terms' ? 'terms' : null;
   const [me, setMe] = useState(null);
   const [booting, setBooting] = useState(!publicLegalKind);
@@ -2377,7 +2409,7 @@ export default function App() {
               {tab === 'nearby' && <NearbyScreen me={me} onOpenProfile={openProfile} onGoProfile={() => navigate('profile')} />}
               {tab === 'likes' && <LikesScreen incomingLikes={me.incoming_likes} onGoDiscover={() => navigate('discover')} />}
               {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} isAdmin={me.is_admin} />}
-              {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} />}
+              {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} theme={theme} onThemeChange={changeTheme} />}
             </main>
             {!liveHostActive && <nav className="tabbar" aria-label="Main navigation">
               <button className={tab === 'discover' ? 'active' : ''} onClick={() => navigate('discover')} aria-current={tab === 'discover' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">🧭</span><span className="tabbar-label">Discover</span></button>
