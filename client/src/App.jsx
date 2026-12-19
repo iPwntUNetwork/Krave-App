@@ -1528,7 +1528,7 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile, isAdmin = false }) 
 }
 
 // ---------------- Chat ----------------
-function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
+function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile }) {
   const [data, setData] = useState({ user: null, messages: [], is_match: false, unmatched_messages: { remaining: me?.unmatched_messages_remaining ?? 3 } });
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
@@ -1640,7 +1640,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
           <>
             <Avatar user={other} size={40} />
             <div className="chat-header-info">
-              <div className="chat-header-name">{other.name}, {other.age}{other.is_ai && <span className="ai-profile-badge">AI PROFILE</span>}</div>
+              <button type="button" className="chat-header-name chat-header-profile-link" onClick={() => onOpenProfile?.(other, 'chat')} aria-label={`View ${other.name}'s profile`}>{other.name}, {other.age}{other.is_ai && <span className="ai-profile-badge">AI PROFILE</span>}</button>
               <div className="chat-header-sub">
                 {other.is_ai ? 'Manually managed AI profile · no automated replies' : typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : me?.is_admin ? 'Admin · unlimited messaging' : 'Intro chat · 3 free unmatched messages per 24 hours'}
               </div>
@@ -2428,7 +2428,7 @@ export default function App() {
           />
         )}
         {chatWith ? (
-          <ChatScreen userId={chatWith} socket={socket} me={me} onBack={closeChat} onQuotaChange={updateMeQuota} />
+          <ChatScreen userId={chatWith} socket={socket} me={me} onBack={closeChat} onQuotaChange={updateMeQuota} onOpenProfile={openProfile} />
         ) : (
           <>
             <header className="app-header">
