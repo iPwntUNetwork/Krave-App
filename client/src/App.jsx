@@ -204,6 +204,53 @@ function LegalScreen({ kind, onBack, publicPage = false }) {
   );
 }
 
+function LaunchAnnouncement() {
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = 'KRAVE launch is here! | KRAVE App';
+    return () => { document.title = previousTitle; };
+  }, []);
+
+  return (
+    <main className="launch-announcement-screen">
+      <article className="launch-announcement-card">
+        <nav className="launch-announcement-nav" aria-label="KRAVE announcement navigation">
+          <a href="/" className="launch-announcement-brand">KRAVE<span>.</span></a>
+          <a href="/">← Home</a>
+        </nav>
+        <p className="launch-announcement-eyebrow">ANNOUNCEMENT · 18 DECEMBER 2026</p>
+        <h1>KRAVE launch is here!</h1>
+        <p className="launch-announcement-lead">We opened KRAVE to the public on 18 December 2026, alongside the closure of Skout.com.</p>
+        <p>We’re building a new place for the nightlife and party community to keep connecting. KRAVE brings together familiar ways to discover people, match, chat, and join live streams. We’d love your feedback during pre-launch—send ideas, questions, and reports through the in-app Support page. We’ll keep improving the site and adding features over the coming weeks.</p>
+
+        <section className="launch-announcement-section">
+          <h2>Free to join</h2>
+          <p>KRAVE is free to use at launch. As the community grows, we plan to introduce optional premium features.</p>
+        </section>
+        <section className="launch-announcement-section">
+          <h2>No ads for our first six months</h2>
+          <p>We guarantee an ad-free experience through 18 June 2027. After that, occasional ads may be introduced to help cover infrastructure costs. If that changes, we’ll let members know.</p>
+        </section>
+        <section className="launch-announcement-section">
+          <h2>How KRAVE handles your information</h2>
+          <p>KRAVE stores account, profile, matching, chat, and safety-related information on its hosted application service and PostgreSQL database. Profile and private images are stored with Cloudflare R2. LiveKit delivers live audio and video; KRAVE does not record or store broadcasts by default. We also use Resend for account and email notifications, and browser push services if you opt in.</p>
+          <p>Your profile visibility depends on your settings. Private photos are intended for mutual matches, and chat content is intended for the conversation participants. Authorized KRAVE team members may access relevant information when needed to operate the service, respond to support requests, or handle safety reports. We do not sell personal information. As with any online service, people who can view content may still save or capture it.</p>
+          <p>Read more at <a href="/privacy">kraveapp.date/privacy</a>.</p>
+        </section>
+
+        <footer className="launch-announcement-footer">
+          <div><strong>KRAVE App</strong><span>Hookup, Party, Play!</span></div>
+          <div className="launch-announcement-actions">
+            <a className="launch-announcement-join" href="/">Join now</a>
+            <a href="https://youtube.com/shorts/fKsYc-CVYKo?si=vQ6lhLydmafUnv3F" target="_blank" rel="noreferrer">Watch the video ↗</a>
+          </div>
+          <small>18+ only.</small>
+        </footer>
+      </article>
+    </main>
+  );
+}
+
 function SupportScreen({ onBack }) {
   const [form, setForm] = useState({ name: '', email: '', category: 'privacy', message: '' });
   const [busy, setBusy] = useState(false);
@@ -642,6 +689,11 @@ function AuthScreen({ onAuth }) {
         </div>
       </div>
       <div className="landing">
+        <a className="home-announcement-link" href="/announcement/launch">
+          <span>ANNOUNCEMENT · 18 DECEMBER 2026</span>
+          <strong>KRAVE launch is here!</strong>
+          <span className="home-announcement-read">Read the announcement <b aria-hidden="true">→</b></span>
+        </a>
         <h1 className="landing-title">Good people.<br /><span className="text-gradient">Better nights.</span></h1>
         <p className="landing-sub">Meet your kind of people, find a spark, and make plans for tonight. Here for a hookup, a party, or seeing where the night goes? Start with a hello.</p>
         <div className="landing-points">
@@ -2163,8 +2215,9 @@ export default function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
   const publicLegalKind = window.location.pathname === '/privacy' ? 'privacy' : window.location.pathname === '/terms' ? 'terms' : null;
+  const publicAnnouncement = window.location.pathname === '/announcement/launch';
   const [me, setMe] = useState(null);
-  const [booting, setBooting] = useState(!publicLegalKind);
+  const [booting, setBooting] = useState(!publicLegalKind && !publicAnnouncement);
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
     if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) return requested;
@@ -2232,7 +2285,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (publicLegalKind) return undefined;
+    if (publicLegalKind || publicAnnouncement) return undefined;
     // The session cookie may still be valid after a reload even though the
     // in-memory token is gone, so always ask the server who we are.
     api.me()
@@ -2240,7 +2293,7 @@ export default function App() {
       .catch(() => setToken(null))
       .finally(() => setBooting(false));
     return undefined;
-  }, [loadMatches, publicLegalKind]);
+  }, [loadMatches, publicLegalKind, publicAnnouncement]);
 
   useEffect(() => {
     if (!me) {
@@ -2332,6 +2385,7 @@ export default function App() {
   const openProfile = (user, source = 'search') => setSheetUser({ ...user, _source: source });
   const closeChat = () => { setChatWith(null); loadMatches(); };
 
+  if (publicAnnouncement) return <LaunchAnnouncement />;
   if (publicLegalKind) return <LegalScreen kind={publicLegalKind} publicPage />;
   if (booting) return <div className="boot">Loading KRAVE…</div>;
   if (!me) return <AuthScreen onAuth={handleAuth} />;
