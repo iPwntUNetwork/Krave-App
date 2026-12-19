@@ -4,6 +4,12 @@ Location-based social app — profiles, photo galleries, nearby discovery, match
 
 **Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL bundled in the production Docker image** (SQLite only for local dev) · JWT + bcrypt · Docker
 
+## Source availability and license
+
+KRAVE's source is available for public inspection so people can review the application code and our approach to handling information. It is **not open source**: the custom [Source Review License](LICENSE) permits private review only and prohibits reuse, modification, redistribution, and production or competing use without written permission. Third-party components remain under their own licenses.
+
+Publishing source code is not itself a security or privacy certification, and this repository does not contain member data or production credentials. See the [Privacy Policy](https://kraveapp.date/privacy) for KRAVE's stated data practices.
+
 ---
 
 ## 🚀 Public deployment — self-hosted VPS + your domain

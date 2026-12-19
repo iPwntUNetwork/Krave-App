@@ -1,0 +1,22 @@
+KRAVE SOURCE REVIEW LICENSE
+Not an open-source license
+
+Copyright (c) 2026 KRAVE App. All rights reserved.
+
+1. Purpose and scope
+This repository is published so the public can inspect KRAVE's application source code for transparency and review its approach to handling information. This license applies only to original material in this repository owned by KRAVE App. Third-party software and other third-party materials remain subject to their respective licenses and notices.
+
+2. Limited review permission
+You may read this source code and make temporary, private copies only as reasonably necessary to review it. You may run a copy in an isolated, non-production environment solely to evaluate the source. You may report security or privacy findings to KRAVE App and publish written reviews that do not reproduce substantial portions of the source code.
+
+3. Restrictions
+Except for the limited permission in section 2, you may not use, copy, modify, adapt, create derivative works from, publish, distribute, sublicense, sell, or make this code available to others. You may not use the code to build, host, or operate a production, commercial, or competing service. This license does not authorize testing KRAVE's live systems, accessing member accounts or data, or collecting or using member information.
+
+4. No rights in data or branding
+This license grants no rights to KRAVE's name, logos, trademarks, member data, or production systems. Access to this repository does not grant access to personal information.
+
+5. All other rights reserved
+Any use beyond the limited review permission requires prior written permission from KRAVE App or the applicable rights holder. Nothing in this license limits rights that cannot legally be restricted.
+
+6. Disclaimer
+The source code is provided "as is", without warranty of any kind, to the extent permitted by law. This license is not a promise or certification of the security or privacy of any deployed system.
