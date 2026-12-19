@@ -488,6 +488,9 @@ input, select, textarea { font-family: inherit; }
 }
 .chat-header-info { flex: 1; }
 .chat-header-name { font-weight: 700; }
+.chat-header-profile-link { padding: 0; border: 0; color: var(--text); background: transparent; font: inherit; text-align: left; cursor: pointer; }
+.chat-header-profile-link:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+.chat-header-profile-link:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; border-radius: 2px; }
 .chat-header-sub { color: var(--muted); font-size: 13px; }
 
 .chat-messages {
