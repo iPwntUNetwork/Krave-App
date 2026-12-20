@@ -98,7 +98,6 @@ export const api = {
   resetPassword: (token, password) => req('/auth/reset', { method: 'POST', body: JSON.stringify({ token, password }) }),
   me: () => req('/me'),
   updateMe: (body) => req('/me', { method: 'PUT', body: JSON.stringify(body) }),
-  updateAiProfilePreference: (allowAiProfiles) => req('/ai-profile-preferences', { method: 'PUT', body: JSON.stringify({ allowAiProfiles }) }),
   deleteAccount: () => req('/me', { method: 'DELETE' }),
   discover: (params) => req('/discover?' + new URLSearchParams(params)),
   nearby: (params) => req('/nearby?' + new URLSearchParams(params)),

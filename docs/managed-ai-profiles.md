@@ -1,9 +1,19 @@
 # Managed AI profile accounts
 
-Admins can set up a clearly disclosed AI profile from **Profile → Moderation console → AI agents**. The setup panel creates an internal, non-login user account with public profile fields (name, age, gender, suburb/city, About me, interests, audience preference, and photos) plus private operator notes. Admins can edit, pause, or reactivate these accounts. Pausing removes the account from new discovery; it does not erase its conversation history.
+Admins can create and manage clearly disclosed AI profiles from **Profile → Moderation console → AI agents**. Each account has public profile fields (name, age, gender, suburb/city, bio, interests, audience preference, and photos) plus private operator notes. The internal account has a random non-login credential. Admins can edit, pause, or reactivate profiles; pausing removes a profile from new discovery and stops automated replies without deleting its chat history.
 
-Every public AI account is marked **AI PROFILE** in Discover, Nearby, Search, profile details, and chat headers. Members must explicitly enable **Profile → AI profile preferences → Show AI profiles and allow me to chat with them** before AI accounts appear or they can swipe/message one. The preference is off by default. Turning it off hides AI accounts from discovery/search and blocks further messages to AI accounts; existing chat history is retained.
+Active AI profiles are marked **AI PROFILE** throughout discovery, profile details, and chat. They appear to members whose ordinary profile filters match; there is no separate viewer opt-in. Members can swipe and message them under the normal KRAVE rules. AI profiles do not automatically swipe.
 
-## Current limits
+## Generated replies
 
-This is profile-account management only. There is no model provider connected, no prompt execution, no automated replies, and no automated swiping. Private operator notes are stored for the operator's manual reference and are not exposed to members or sent to a model. The internal account credential is randomly generated and not shown or usable for sign-in. Do not enter secrets or API keys here; no AI credentials are needed for this feature.
+When a member sends a text message to an active AI profile, KRAVE can generate and store a reply using a server-side OpenAI-compatible chat-completions API. It includes the AI profile's public name, age, gender, city, bio and interests, plus up to 24 recent text messages in that conversation. Private operator notes, credentials, photos, and unrelated conversations are not sent. Image attachments are not sent to the model; a text caption can trigger a reply, but an image-only message does not. The AI badge and profile/chat disclosure tell members replies are generated; the AI must not claim to be human.
+
+Configure the server environment:
+
+- `AI_API_KEY` — API key for your chosen OpenAI-compatible provider (keep this secret on the server/VPS).
+- `AI_MODEL` — model ID enabled for that key. Defaults to `gpt-4.1-mini`.
+- `AI_API_BASE_URL` — API base URL; defaults to `https://api.openai.com/v1`. For compatible providers, set their HTTPS base URL.
+
+Without a valid `AI_API_KEY`, replies stay disabled. Do not put the key in the client, admin profile fields, repository, or chat. User messages and the listed public profile fields are sent to the configured provider to produce replies; review that provider's privacy and retention terms. Do not put sensitive information in chats with AI profiles.
+
+Replies are generated only in response to a member's text message. There is no automated swiping, and private operator notes are never included in model prompts.

@@ -143,14 +143,14 @@ function timeLeft(iso) {
 }
 
 // ---------------- Legal ----------------
-const LEGAL_VERSION = '2026-12-13.2';
+const LEGAL_VERSION = '2026-12-13.3';
 const LEGAL = {
   terms: {
     title: 'Terms of Service',
     sections: [
       { heading: '1. Who can use KRAVE', text: 'KRAVE is for people aged 18 and over. By creating an account, you confirm that you are at least 18. Age is self-declared; KRAVE does not currently verify identity or date of birth. Do not create an account if you are under 18.' },
       { heading: '2. Your account', text: 'Give accurate information, keep your login details secure, and use one account for yourself. You are responsible for activity through your account. Tell us promptly through the in-app support page if you believe someone has accessed it without permission.' },
-      { heading: '3. Respectful and lawful use', text: 'Do not harass, threaten, stalk, discriminate against, impersonate, defraud, spam, exploit, or endanger anyone. Do not use KRAVE for unlawful activity, to share another person’s private information, or to bypass a block or suspension. Do not upload illegal, intimate, exploitative, hateful, or otherwise harmful content.' },
+      { heading: '3. Respectful and lawful use', text: 'Do not harass, threaten, stalk, discriminate against, impersonate, defraud, spam, exploit, or endanger anyone. Do not use KRAVE for unlawful activity, to share another person’s private information, or to bypass a block or suspension. Do not upload illegal, intimate, exploitative, hateful, or otherwise harmful content. Clearly labeled AI profiles may send automated, AI-generated replies; they are not human members and do not swipe automatically.' },
       { heading: '4. Photos, streams and other content', text: 'Only upload or broadcast content you own or have permission to share. Do not post another person’s image or include them in a live broadcast without their consent. You keep ownership of your content. You give KRAVE App permission to host, resize, display and deliver uploaded content only as needed to operate KRAVE and its safety features. Live audio and video are transmitted in real time through LiveKit to people who join the broadcast; KRAVE does not record or store live broadcasts by default. Viewers may still capture or save what they can see or hear. Public profile images may be retrieved by anyone with their image URL. Private photos are intended only for your mutual matches, and images sent in chat are intended only for the conversation participants; do not treat either feature as protection against screenshots or saving by an authorized viewer. You can remove your photos; public image caches may take time to expire.' },
       { heading: '5. Safety and moderation', text: 'Use block and report tools when needed. Meet people offline at your own discretion; consider meeting in a public place, telling someone you trust, and arranging your own transport. Only broadcast yourself or people who have clearly agreed to be on camera, and do not use live streams to harass, exploit, threaten, or endanger anyone. KRAVE may review reports, end a live broadcast, remove content, restrict features, temporarily suspend (“jail”), or permanently ban accounts when reasonably needed to protect users or enforce these Terms. You may contact support to question an action.' },
       { heading: '6. Service availability and liability', text: 'KRAVE is provided on an “as available” basis. We work to keep it operating but cannot promise uninterrupted or error-free service, that you will meet anyone, or that another user’s profile is accurate. To the extent permitted by law, KRAVE App is not responsible for user conduct or in-person interactions. Nothing in these Terms excludes rights that cannot legally be excluded.' },
@@ -161,11 +161,11 @@ const LEGAL = {
     title: 'Privacy Policy',
     sections: [
       { heading: '1. Who handles your information', text: 'KRAVE App operates KRAVE and is responsible for the personal information described here. This policy explains what the app collects, why it is used, and the choices available to you.' },
-      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. When you host or watch a live broadcast, your live audio/video is transmitted in real time by our live-streaming provider; KRAVE does not record or store live broadcasts by default. We also keep notification preferences, your AI-profile visibility/chat opt-in, reports, blocks, support requests, live-session metadata such as host, title, start/end times and broadcast safety consent, and account/session and security records. KRAVE may operate clearly labeled AI-managed profile accounts; their public profile content and the fact that they are AI-managed are visible to members who opt in. If you enable browser push, we store that device’s push subscription endpoint and encryption keys. Do not put sensitive information in your profile or support message.' },
-      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching, chat and live broadcasts, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. If you opt in to AI profiles, we include clearly labeled, manually managed AI accounts in discovery and allow you to start chats with them. AI replies and swipes are not automated. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
+      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. When you host or watch a live broadcast, your live audio/video is transmitted in real time by our live-streaming provider; KRAVE does not record or store live broadcasts by default. We also keep notification preferences, reports, blocks, support requests, live-session metadata such as host, title, start/end times and broadcast safety consent, and account/session and security records. KRAVE operates clearly labeled AI-managed profiles. If you message one, the chat messages in that conversation and relevant public profile details are sent to KRAVE’s configured AI provider to generate replies; private operator notes are not sent. The provider processes that information under its own terms. If you enable browser push, we store that device’s push subscription endpoint and encryption keys. Do not share sensitive information in chats with AI profiles.' },
+      { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching, chat and live broadcasts, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. Active, clearly labeled AI profiles may appear in discovery when a member’s regular profile filters match, and members can message them without a separate AI opt-in. Replies are generated by KRAVE’s configured AI provider using recent conversation messages and relevant public profile details; automated swipes are not enabled. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
       { heading: '4. Photos and visibility', text: 'Public profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve those public images. Private photos and chat attachments are stored in a separate non-public object-storage bucket and delivered through KRAVE’s authenticated endpoints: private photos are available to the owner and current mutual matches, while a chat image is available only to the conversation participants and is blocked if either participant blocks the other. Removing private content deletes its stored object; public profile-photo caches may take up to about an hour to expire. An authorized viewer may still capture or save an image.' },
-      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, LiveKit to transmit live audio/video and process connection/session data needed for delivery, Resend for account-verification, password-reset, and optional notification emails, and browser push services (such as the provider for your browser/device) when you opt in. KRAVE does not record or store broadcasts by default. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
-      { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. You can change in-app, push, and email notification preferences there; push can be disabled per device, and push services may also need to be disabled in your device/browser settings. Account deletion removes the account and associated profile, photos, likes, messages, notification preferences, AI-profile opt-in, push subscriptions, and notification logs from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
+      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, LiveKit to transmit live audio/video and process connection/session data needed for delivery, Resend for account-verification, password-reset, and optional notification emails; browser push services (such as the provider for your browser/device) when you opt in; and the AI service configured by KRAVE to generate replies for clearly labeled AI profiles. When you message an AI profile, your recent conversation messages and relevant public profile details are sent to that AI service. KRAVE does not record or store broadcasts by default. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
+      { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. You can change in-app, push, and email notification preferences there; push can be disabled per device, and push services may also need to be disabled in your device/browser settings. Account deletion removes the account and associated profile, photos, likes, messages, notification preferences, push subscriptions, and notification logs from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
 
       { heading: '7. Security and contact', text: 'We use access controls and security measures intended to protect information, but no online service can guarantee absolute security. To request access, correction, deletion, or ask a privacy question, use the Contact & Privacy Requests page at /support. KRAVE App will review and respond to requests; please do not send passwords or identity documents through the form.' },
     ],
@@ -243,7 +243,7 @@ function LaunchAnnouncement() {
         <section className="launch-announcement-section">
           <h2>How KRAVE handles your information</h2>
           <p>KRAVE stores account, profile, matching, chat, and safety-related information on its hosted application service and PostgreSQL database. Profile and private images are stored with Cloudflare R2. LiveKit delivers live audio and video; KRAVE does not record or store broadcasts by default. We also use Resend for account and email notifications, and browser push services if you opt in.</p>
-          <p>Your profile visibility depends on your settings. Private photos are intended for mutual matches, and chat content is intended for the conversation participants. Authorized KRAVE team members may access relevant information when needed to operate the service, respond to support requests, or handle safety reports. We do not sell personal information. As with any online service, people who can view content may still save or capture it.</p>
+          <p>Your profile visibility depends on your settings. AI profiles are clearly labeled; replies may be generated automatically, and recent chat text plus relevant public AI-profile details are sent to KRAVE’s configured AI provider for that purpose. Private photos are intended for mutual matches, and chat content is intended for the conversation participants. Authorized KRAVE team members may access relevant information when needed to operate the service, respond to support requests, or handle safety reports. We do not sell personal information. As with any online service, people who can view content may still save or capture it.</p>
           <p>Read more at <a href="/privacy">kraveapp.date/privacy</a>.</p>
         </section>
 
@@ -1358,7 +1358,7 @@ function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatche
             {user.is_ai && <span className="ai-profile-badge">AI PROFILE</span>}
             {user.online && <span className="online-text sheet-active"> · Active now</span>}
           </div>
-          {user.is_ai && <p className="ai-profile-disclosure">This is a manually managed AI profile. No automated replies or swipes are enabled.</p>}
+          {user.is_ai && <p className="ai-profile-disclosure">This is an AI profile. Replies are generated automatically. When you chat with this profile, your messages and relevant public profile details are processed by KRAVE’s configured AI provider. Avoid sharing sensitive information.</p>}
           <div className="sheet-meta">
             {displayGender && <span className="gender-pill">{displayGender}</span>}
             {user.distance_km != null && <span>{user.distance_km} km away</span>}
@@ -1585,8 +1585,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile }
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [data.messages, typing]);
 
-  const aiChatOptedIn = !data.user?.is_ai || Boolean(me?.allow_ai_profiles);
-  const canSend = aiChatOptedIn && (me?.is_admin || data.is_match || (data.unmatched_messages?.remaining ?? 0) > 0);
+  const canSend = me?.is_admin || data.is_match || (data.unmatched_messages?.remaining ?? 0) > 0;
   const updateQuota = (quota) => {
     if (!quota || !Number.isFinite(quota.remaining)) return;
     setData((d) => ({ ...d, unmatched_messages: quota }));
@@ -1599,7 +1598,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile }
     if (!socket?.connected) {
       try {
         const sent = await api.sendMessage(userId, t);
-        setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent] }));
+        setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent, ...(sent.ai_reply ? [sent.ai_reply] : [])] }));
         updateQuota(sent.unmatched_messages);
       } catch (err) {
         setText(t);
@@ -1628,7 +1627,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile }
       const dataUrl = await fileToDataUrl(file);
       const sent = await api.sendImageMessage(userId, dataUrl, text.trim());
       setText('');
-      setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent] }));
+      setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent, ...(sent.ai_reply ? [sent.ai_reply] : [])] }));
       updateQuota(sent.unmatched_messages);
     } catch (err) {
       if (err.data?.unmatched_messages) updateQuota(err.data.unmatched_messages);
@@ -1655,13 +1654,14 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile }
             <div className="chat-header-info">
               <button type="button" className="chat-header-name chat-header-profile-link" onClick={() => onOpenProfile?.(other, 'chat')} aria-label={`View ${other.name}'s profile`}>{other.name}, {other.age}{other.is_ai && <span className="ai-profile-badge">AI PROFILE</span>}</button>
               <div className="chat-header-sub">
-                {other.is_ai ? 'Manually managed AI profile · no automated replies' : typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : me?.is_admin ? 'Admin · unlimited messaging' : 'Intro chat · 3 free unmatched messages per 24 hours'}
+                {other.is_ai ? 'AI profile · AI-generated replies' : typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : me?.is_admin ? 'Admin · unlimited messaging' : 'Intro chat · 3 free unmatched messages per 24 hours'}
               </div>
             </div>
             <button className="safety-btn" onClick={() => setSafety(true)} aria-label="Safety options">⋮</button>
           </>
         )}
       </div>
+      {other?.is_ai && <div className="ai-profile-disclosure ai-chat-disclosure">AI-generated replies are sent by a KRAVE-configured AI service using this conversation and relevant public profile details. Avoid sharing sensitive information.</div>}
       {safety && other && (
         <SafetySheet
           user={other}
@@ -1682,7 +1682,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile }
         {typing && <div className="typing-dots"><span /><span /><span /></div>}
         <div ref={bottomRef} />
       </div>
-      {!data.is_match && !me?.is_admin && aiChatOptedIn && (
+      {!data.is_match && !me?.is_admin && (
         <div className={`message-quota-note ${canSend ? '' : 'exhausted'}`}>
           {canSend
             ? `${data.unmatched_messages?.remaining} free unmatched message${data.unmatched_messages?.remaining === 1 ? '' : 's'} left in your rolling 24-hour allowance.`
@@ -1696,7 +1696,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile }
           value={text}
           onChange={onChange}
           onKeyDown={(e) => e.key === 'Enter' && send()}
-          placeholder={!aiChatOptedIn ? 'Opt in to AI profiles to chat' : canSend ? 'Type a message…' : 'Match to continue chatting'}
+          placeholder={canSend ? 'Type a message…' : 'Match to continue chatting'}
           disabled={!canSend || imageBusy}
         />
         <button className="btn-primary" onClick={send} disabled={!canSend || imageBusy}>Send</button>
@@ -1836,7 +1836,7 @@ function NotificationSettings({ onPreferencesChange }) {
   );
 }
 
-// ---------------- AI profile consent ----------------
+// ---------------- Theme settings ----------------
 function ThemeSettings({ theme, onThemeChange }) {
   return (
     <section className="theme-settings">
