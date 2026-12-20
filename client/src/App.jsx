@@ -64,6 +64,15 @@ function fmtTime(iso) {
   return new Date(iso.replace(' ', 'T')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
+function formatGender(gender) {
+  const value = String(gender || '').trim();
+  if (!value) return '';
+  const normalized = value.toLowerCase();
+  if (normalized === 'female' || normalized === 'male') return normalized[0].toUpperCase() + normalized.slice(1);
+  if (normalized === 'nonbinary' || normalized === 'non-binary') return 'Non-binary';
+  return value;
+}
+
 // Photo carousel with tap-left/tap-right navigation and progress dots
 function PhotoCarousel({ photos, name, className = '', onTap, privateStartIndex = -1 }) {
   const [idx, setIdx] = useState(0);
@@ -860,6 +869,7 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
   useEffect(() => { load(); }, [load]);
 
   const top = users[0];
+  const topGender = formatGender(top?.gender);
 
   const swipe = (type) => {
     if (!top || leaving) return;
@@ -988,6 +998,7 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
                   {top.online && <span className="online-text">Active now · </span>}
                   {top.distance_km != null && <span className="distance">{top.distance_km} km away</span>}
                   {top.city && <span> · 📍 {top.city}</span>}
+                  {topGender && <span className="gender-pill">{topGender}</span>}
                 </div>
                 <button
                   className="card-safety"
@@ -1324,6 +1335,7 @@ function SearchScreen({ me, onOpenProfile }) {
 // ---------------- Public profile sheet (opened from search) ----------------
 function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatchedMessagesRemaining = 0 }) {
   const [idx, setIdx] = useState(0);
+  const displayGender = formatGender(user.gender);
   const publicPhotos = user.photos && user.photos.length ? user.photos : [];
   const privatePhotos = (user.private_photos || []).map((photo) => photo.url).filter(Boolean);
   const photos = [...publicPhotos, ...privatePhotos];
@@ -1348,8 +1360,9 @@ function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatche
           </div>
           {user.is_ai && <p className="ai-profile-disclosure">This is a manually managed AI profile. No automated replies or swipes are enabled.</p>}
           <div className="sheet-meta">
+            {displayGender && <span className="gender-pill">{displayGender}</span>}
             {user.distance_km != null && <span>{user.distance_km} km away</span>}
-            {user.city && <span> · 📍 {user.city}</span>}
+            {user.city && <span>📍 {user.city}</span>}
           </div>
           {user.bio && <p className="sheet-bio">{user.bio}</p>}
           {user.interests?.length > 0 && (
