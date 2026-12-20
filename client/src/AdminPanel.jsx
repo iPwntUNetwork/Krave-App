@@ -509,7 +509,7 @@ export default function AdminPanel({ onClose }) {
           {!loading && tab === 'ai' && (
             <>
               <div className="moderation-section-heading"><div><h3>AI agent accounts</h3><p>Create and maintain clearly disclosed AI profile accounts.</p></div></div>
-              <div className="moderation-ai-notice"><strong>Manual profile mode</strong><span>Active AI profiles appear in discovery for members whose regular profile filters match, and members can message them. Profiles are clearly labeled AI. The system generates a random non-login credential, so no email or password is needed. No model is connected; AI accounts do not automatically swipe or reply.</span></div>
+              <div className="moderation-ai-notice"><strong>Manual profile mode</strong><span>These are profile accounts only. The system generates a random non-login credential, so no email or password is needed. No model is connected; AI accounts do not automatically swipe or reply. People must opt in before AI profiles appear or can be messaged.</span></div>
               {aiLoading && <div className="moderation-loading"><span className="moderation-spinner" /> Loading AI profiles…</div>}
               {!aiLoading && aiAgents.length === 0 && <div className="moderation-empty"><strong>No AI profiles yet</strong><p>Create an account profile below. The public profile will be labeled AI.</p></div>}
               {!aiLoading && aiAgents.length > 0 && <div className="moderation-list">
@@ -542,10 +542,10 @@ export default function AdminPanel({ onClose }) {
                   <label>Gender<select value={aiForm.gender} onChange={(event) => setAiForm({ ...aiForm, gender: event.target.value })}><option value="">Prefer not to say</option><option>Female</option><option>Male</option><option>Non-binary</option></select></label>
                   <label>Show me<select value={aiForm.showMe} onChange={(event) => setAiForm({ ...aiForm, showMe: event.target.value })}><option value="everyone">Everyone</option><option value="women">Women</option><option value="men">Men</option><option value="nonbinary">Non-binary people</option></select></label>
                   <label className="moderation-ai-wide">Suburb / city<input value={aiForm.city} maxLength={80} onChange={(event) => setAiForm({ ...aiForm, city: event.target.value })} placeholder="For example, Melbourne" required /></label>
-                  <label className="moderation-ai-wide">About me<textarea value={aiForm.bio} maxLength={1000} rows={4} onChange={(event) => setAiForm({ ...aiForm, bio: event.target.value })} placeholder="Visible to KRAVE members" /></label>
+                  <label className="moderation-ai-wide">About me<textarea value={aiForm.bio} maxLength={1000} rows={4} onChange={(event) => setAiForm({ ...aiForm, bio: event.target.value })} placeholder="Visible to people who opt in to AI profiles" /></label>
                   <label className="moderation-ai-wide">Interests <small>Comma-separated, up to 20</small><input value={aiForm.interests} onChange={(event) => setAiForm({ ...aiForm, interests: event.target.value })} placeholder="Music, food, travel" /></label>
                   <label className="moderation-ai-wide">Private operator notes<textarea value={aiForm.operatorNotes} maxLength={5000} rows={4} onChange={(event) => setAiForm({ ...aiForm, operatorNotes: event.target.value })} placeholder="Manual reference only. Not visible to users and not used for automated replies." /></label>
-                  <label className="moderation-ai-active"><input type="checkbox" checked={aiForm.active} onChange={(event) => setAiForm({ ...aiForm, active: event.target.checked })} /><span>Show this AI profile to members</span></label>
+                  <label className="moderation-ai-active"><input type="checkbox" checked={aiForm.active} onChange={(event) => setAiForm({ ...aiForm, active: event.target.checked })} /><span>Show this AI profile to opted-in members</span></label>
                 </div>
                 <div className="moderation-actions">
                   <button className="moderation-primary" type="submit" disabled={busyKey === `ai:${editingAiId || 'new'}`}>{busyKey === `ai:${editingAiId || 'new'}` ? 'Saving…' : editingAiId ? 'Save account setup' : 'Create AI account'}</button>

@@ -1804,6 +1804,8 @@ app.get('/api/users/:id', auth, ah(async (req, res) => {
   const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
   if (!u) return res.status(404).json({ error: 'User not found' });
   const self = id === req.user.id;
+  const viewer = self ? null : await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
+  if (!self && u.is_ai && Number(viewer?.allow_ai_profiles) !== 1) return res.status(404).json({ error: 'Profile not available' });
   // Profiles are only directly addressable by their owner or an existing match.
   if (!self && !(await isMatch(req.user.id, id))) return res.status(404).json({ error: 'User not found' });
   const blocked = await blockedIds(req.user.id);
@@ -1865,7 +1867,7 @@ app.get('/api/discover', auth, ah(async (req, res) => {
   };
 
   const candidates = all.filter(
-    (u) => !u.is_hidden_from_discover && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
+    (u) => !u.is_hidden_from_discover && (!u.is_ai || Number(me.allow_ai_profiles) === 1) && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
   );
 
   const result = [];
@@ -1896,6 +1898,7 @@ app.get('/api/nearby', auth, ah(async (req, res) => {
   const nearby = [];
   for (const user of users) {
     if (user.is_hidden_from_discover || blocked.has(user.id)) continue;
+    if (user.is_ai && Number(me.allow_ai_profiles) !== 1) continue;
     if (!showMeAllows(me.show_me, user.gender) || !showMeAllows(user.show_me, me.gender)) continue;
     if (user.age != null && (user.age < minAge || user.age > maxAge)) continue;
     if (user.lat == null || user.lng == null) continue;
@@ -1954,6 +1957,10 @@ async function checkConversationSend(senderId, receiverId) {
   if (!Number.isInteger(receiverId) || receiverId < 1) return { status: 404, error: 'Profile not available' };
   const target = await db.get('SELECT * FROM users WHERE id = ?', [receiverId]);
   if (!target) return { status: 404, error: 'Profile not available' };
+  if (target.is_ai) {
+    const sender = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [senderId]);
+    if (Number(sender?.allow_ai_profiles) !== 1) return { status: 403, error: 'Opt in to AI profiles in your Profile settings before messaging this account.' };
+  }
   if (senderId === receiverId) return { status: 400, error: 'You cannot message yourself' };
   if ((await blockedIds(senderId)).has(receiverId)) return { status: 403, error: 'You cannot message this person' };
   const matched = await isMatch(senderId, receiverId);
@@ -2022,6 +2029,10 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   if (!['like', 'pass'].includes(type)) return res.status(400).json({ error: 'Invalid swipe type' });
   const target = await db.get('SELECT * FROM users WHERE id = ?', [parseInt(userId)]);
   if (!target || target.is_hidden_from_discover) return res.status(404).json({ error: 'Profile not available' });
+  if (target.is_ai) {
+    const viewer = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
+    if (Number(viewer?.allow_ai_profiles) !== 1) return res.status(403).json({ error: 'Opt in to AI profiles in your Profile settings before interacting with this account.' });
+  }
   if (target.id === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself' });
   if ((await blockedIds(req.user.id)).has(target.id)) return res.status(403).json({ error: 'You have blocked this user' });
 
@@ -2345,6 +2356,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
   const results = [];
   for (const u of all) {
     if (blocked.has(u.id) || u.is_hidden_from_discover) continue;
+    if (u.is_ai && Number(me.allow_ai_profiles) !== 1) continue;
     if (!showMeAllows(me.show_me, u.gender)) continue;
     if (!showMeAllows(u.show_me, me.gender)) continue;
     if (u.age != null && (u.age < minAge || u.age > maxAge)) continue;
@@ -2390,7 +2402,10 @@ app.get('/api/search', auth, ah(async (req, res) => {
 
 // GET /api/interests — popular interests for the filter chips
 app.get('/api/interests', auth, ah(async (req, res) => {
-  const rows = await db.all('SELECT interests FROM users');
+  const viewer = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
+  const rows = Number(viewer?.allow_ai_profiles) === 1
+    ? await db.all('SELECT interests FROM users')
+    : await db.all('SELECT interests FROM users WHERE is_ai = 0');
   const counts = new Map();
   for (const r of rows) {
     let list = [];
