@@ -198,6 +198,7 @@ function LegalScreen({ kind, onBack, publicPage = false }) {
             <a href="/">KRAVE App</a>
             <a href="/terms">Terms of Service</a>
             <a href="/privacy">Privacy Policy</a>
+            <a href="/faq">FAQ</a>
             <a href="/support">Contact &amp; privacy requests</a>
           </nav>
         ) : <button className="btn-ghost" onClick={onBack}>← Back</button>}
@@ -210,6 +211,61 @@ function LegalScreen({ kind, onBack, publicPage = false }) {
         ))}
       </div>
     </div>
+  );
+}
+
+function FAQPage() {
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = 'FAQ | KRAVE App';
+    return () => { document.title = previousTitle; };
+  }, []);
+
+  const questions = [
+    {
+      question: 'How do I install KRAVE as an app?',
+      answer: <><p>KRAVE can be added to your device’s home screen for an app-like experience. You need an internet connection and a supported browser.</p><ul><li><strong>iPhone or iPad:</strong> Open KRAVE in Safari, tap the Share button, choose <em>Add to Home Screen</em>, then tap <em>Add</em>.</li><li><strong>Android:</strong> Open KRAVE in Chrome, tap the three-dot menu, then choose <em>Install app</em> or <em>Add to Home screen</em>.</li><li><strong>Computer:</strong> In Chrome or Edge, use the install icon in the address bar if shown, or open the browser menu and choose <em>Install KRAVE</em>.</li></ul><p>Menu wording can vary by browser and device. If you do not see an install option, update your browser or use the browser’s <em>Add to Home Screen</em> option where available.</p></>,
+    },
+    {
+      question: 'Who can use KRAVE?',
+      answer: <p>KRAVE is for adults aged 18 and over. You must be at least 18 to create or use an account.</p>,
+    },
+    {
+      question: 'How do matching and messages work?',
+      answer: <p>You can discover profiles and like people. When you both like each other, you match and can chat without the unmatched message limit. Before a match, members can send up to three messages per person in a rolling 24-hour period.</p>,
+    },
+    {
+      question: 'How do I report or block someone?',
+      answer: <p>Open the person’s profile or conversation and use its safety options to report or block them. Blocking severs the match and conversation. For urgent danger, contact local emergency services.</p>,
+    },
+    {
+      question: 'I need help with my account or a privacy request. What should I do?',
+      answer: <p>Use the <a href="/support">Contact &amp; Privacy Requests</a> form. Never include your password, payment details, or intimate images.</p>,
+    },
+  ];
+
+  return (
+    <main className="faq-screen">
+      <article className="faq-card">
+        <nav className="faq-nav" aria-label="KRAVE navigation">
+          <a href="/" className="faq-brand">KRAVE<span>.</span></a>
+          <a href="/">Home / Sign in</a>
+        </nav>
+        <p className="faq-eyebrow">HELP &amp; ANSWERS</p>
+        <h1>Frequently asked questions</h1>
+        <p className="faq-intro">Quick answers to common questions about using KRAVE.</p>
+        <div className="faq-list">
+          {questions.map(({ question, answer }) => (
+            <details className="faq-item" key={question}>
+              <summary>{question}</summary>
+              <div className="faq-answer">{answer}</div>
+            </details>
+          ))}
+        </div>
+        <p className="faq-contact">Still need help? <a href="/support">Contact KRAVE support</a>.</p>
+        <footer className="faq-footer"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/support">Contact &amp; privacy requests</a><span>18+ only</span></footer>
+      </article>
+    </main>
   );
 }
 
@@ -817,7 +873,7 @@ function AuthScreen({ onAuth }) {
             <p className="auth-note">Development preview · seeded profiles and messages</p>
           </>
         )}
-        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button> · <button className="link-btn" onClick={() => { window.history.pushState(null, '', '/support'); setView('support'); }}>Contact &amp; privacy requests</button> · <a className="link-btn" href="https://github.com/iPwntUNetwork/Krave-App" target="_blank" rel="noreferrer">Source code</a></p>
+        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button> · <a className="link-btn" href="/faq">FAQ</a> · <button className="link-btn" onClick={() => { window.history.pushState(null, '', '/support'); setView('support'); }}>Contact &amp; privacy requests</button> · <a className="link-btn" href="https://github.com/iPwntUNetwork/Krave-App" target="_blank" rel="noreferrer">Source code</a></p>
       </div>
     </div>
   );
@@ -2223,7 +2279,7 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
         {saved && <div className="success">Profile saved ✓</div>}
         <button className="btn-primary btn-block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
         <div className="profile-legal">
-          <button className="link-btn" onClick={() => setLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => setLegal('privacy')}>Privacy</button> · <button className="link-btn" onClick={() => setLegal('safety')}>Safety</button> · <button className="link-btn" onClick={() => setSupportOpen(true)}>Contact &amp; privacy requests</button>
+          <button className="link-btn" onClick={() => setLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => setLegal('privacy')}>Privacy</button> · <button className="link-btn" onClick={() => setLegal('safety')}>Safety</button> · <a className="link-btn" href="/faq">FAQ</a> · <button className="link-btn" onClick={() => setSupportOpen(true)}>Contact &amp; privacy requests</button>
         </div>
         {legal && <LegalScreen kind={legal} onBack={() => setLegal(null)} />}
         {supportOpen && <SupportScreen onBack={() => setSupportOpen(false)} />}
@@ -2253,8 +2309,9 @@ export default function App() {
   }, [theme]);
   const publicLegalKind = window.location.pathname === '/privacy' ? 'privacy' : window.location.pathname === '/terms' ? 'terms' : null;
   const publicAnnouncement = window.location.pathname === '/announcement/launch';
+  const publicFAQ = window.location.pathname === '/faq';
   const [me, setMe] = useState(null);
-  const [booting, setBooting] = useState(!publicLegalKind && !publicAnnouncement);
+  const [booting, setBooting] = useState(!publicLegalKind && !publicAnnouncement && !publicFAQ);
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
     if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) return requested;
@@ -2322,7 +2379,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (publicLegalKind || publicAnnouncement) return undefined;
+    if (publicLegalKind || publicAnnouncement || publicFAQ) return undefined;
     // The session cookie may still be valid after a reload even though the
     // in-memory token is gone, so always ask the server who we are.
     api.me()
@@ -2330,7 +2387,7 @@ export default function App() {
       .catch(() => setToken(null))
       .finally(() => setBooting(false));
     return undefined;
-  }, [loadMatches, publicLegalKind, publicAnnouncement]);
+  }, [loadMatches, publicLegalKind, publicAnnouncement, publicFAQ]);
 
   useEffect(() => {
     if (!me) {
@@ -2436,6 +2493,7 @@ export default function App() {
 
   if (publicAnnouncement) return <LaunchAnnouncement />;
   if (publicLegalKind) return <LegalScreen kind={publicLegalKind} publicPage />;
+  if (publicFAQ) return <FAQPage />;
   if (booting) return <div className="boot">Loading KRAVE…</div>;
   if (!me) return <AuthScreen onAuth={handleAuth} />;
   if (window.location.pathname === '/support') {
