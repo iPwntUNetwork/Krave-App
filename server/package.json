@@ -7,6 +7,7 @@
     "start": "node index.js",
     "demo": "node scripts/demo.mjs",
     "test:visibility": "node scripts/visibility-test.js",
+    "test:ai-replies": "node --test scripts/ai-replies.test.js",
     "seed": "node seed.js",
     "test:db": "node scripts/db-check.js"
   },

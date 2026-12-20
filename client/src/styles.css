@@ -2005,6 +2005,7 @@ body { background: #0d0f0c; color: var(--text); }
 /* ---------- disclosed AI profiles and manual agent setup ---------- */
 .ai-profile-badge { display: inline-flex; align-items: center; width: fit-content; margin-left: 7px; padding: 3px 7px; border: 1px solid rgba(196,170,120,.55); border-radius: 999px; color: #e2cfaa; background: rgba(196,170,120,.13); font-size: 9px; font-weight: 900; letter-spacing: .06em; vertical-align: middle; }
 .ai-profile-disclosure { margin: 7px 0 0; color: #d6c08e; font-size: 12px; line-height: 1.45; }
+.ai-chat-disclosure { flex: 0 0 auto; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
 .moderation-ai-active input { flex: 0 0 auto; width: 19px; height: 19px; margin: 2px 0 0; accent-color: var(--primary); }
 .moderation-ai-notice { display: grid; gap: 4px; margin: 12px 0; padding: 12px; border: 1px solid rgba(196,170,120,.3); border-radius: 11px; color: #e2cfaa; background: rgba(196,170,120,.08); font-size: 12px; line-height: 1.5; }
 .moderation-ai-notice span { color: var(--muted); }

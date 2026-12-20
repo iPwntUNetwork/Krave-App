@@ -19,6 +19,7 @@ const {
 } = require('@simplewebauthn/server');
 const db = require('./db');
 const storage = require('./storage');
+const { generateReply, getConfig: getAiReplyConfig } = require('./ai-replies');
 
 const app = express();
 const server = http.createServer(app);
@@ -495,7 +496,6 @@ async function publicUser(u, opts = {}) {
   if (isSelf) {
     out.show_me = u.show_me || 'everyone';
     out.is_hidden_from_discover = Boolean(u.is_hidden_from_discover);
-    out.allow_ai_profiles = Number(u.allow_ai_profiles) === 1;
   }
   return out;
 }
@@ -1333,8 +1333,8 @@ app.post('/api/admin/ai-agents', adminAuth, writeLimiter, ah(async (req, res) =>
   const neverUsedPassword = crypto.randomBytes(48).toString('base64url');
   const passwordHash = bcrypt.hashSync(neverUsedPassword, BCRYPT_ROUNDS);
   const result = await db.run(
-    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, is_ai, allow_ai_profiles, ai_operator_notes, is_hidden_from_discover)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, ?)` ,
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, is_ai, ai_operator_notes, is_hidden_from_discover)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)` ,
     [privateEmail, passwordHash, name, age, gender, bio, JSON.stringify(interests), location.lat, location.lng, location.city, showMe, operatorNotes, body.active === false ? 1 : 0]
   );
   const created = await db.get(
@@ -1736,7 +1736,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
 }));
 
 app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
-  const { name, age, gender, bio, interests, lat, lng, city, show_me, is_hidden_from_discover, allow_ai_profiles } = req.body || {};
+  const { name, age, gender, bio, interests, lat, lng, city, show_me, is_hidden_from_discover } = req.body || {};
   const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
   if (!me) return res.status(404).json({ error: 'User not found' });
 
@@ -1747,10 +1747,6 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   if ((lat != null && lat !== '' && !Number.isFinite(Number(lat))) || (lng != null && lng !== '' && !Number.isFinite(Number(lng)))) {
     return res.status(400).json({ error: 'Invalid coordinates' });
   }
-  if (allow_ai_profiles != null && typeof allow_ai_profiles !== 'boolean') {
-    return res.status(400).json({ error: 'AI profile consent must be true or false' });
-  }
-
   let nextCity = city != null ? String(city).trim().slice(0, 80) : me.city;
   let nextLat = lat != null && lat !== '' ? Number(lat) : me.lat;
   let nextLng = lng != null && lng !== '' ? Number(lng) : me.lng;
@@ -1769,7 +1765,7 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   }
 
   await db.run(
-    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?, is_hidden_from_discover = ?, allow_ai_profiles = ?
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, lat = ?, lng = ?, city = ?, avatar_url = ?, show_me = ?, is_hidden_from_discover = ?
      WHERE id = ?`,
     [
       name ?? me.name,
@@ -1783,19 +1779,11 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
       safeMediaUrl(me.avatar_url),
       show_me && ['everyone', 'women', 'men', 'nonbinary'].includes(show_me) ? show_me : (me.show_me || 'everyone'),
       is_hidden_from_discover === true ? 1 : is_hidden_from_discover === false ? 0 : (me.is_hidden_from_discover ? 1 : 0),
-      allow_ai_profiles === true ? 1 : allow_ai_profiles === false ? 0 : (Number(me.allow_ai_profiles) === 1 ? 1 : 0),
       me.id,
     ]
   );
   const updated = await db.get('SELECT * FROM users WHERE id = ?', [me.id]);
   res.json(await publicUser(updated, { self: true }));
-}));
-
-app.put('/api/ai-profile-preferences', auth, writeLimiter, ah(async (req, res) => {
-  const { allowAiProfiles } = req.body || {};
-  if (typeof allowAiProfiles !== 'boolean') return res.status(400).json({ error: 'Choose whether AI profiles are enabled' });
-  await db.run('UPDATE users SET allow_ai_profiles = ? WHERE id = ?', [allowAiProfiles ? 1 : 0, req.user.id]);
-  res.json({ allow_ai_profiles: allowAiProfiles });
 }));
 
 app.get('/api/users/:id', auth, ah(async (req, res) => {
@@ -1804,8 +1792,6 @@ app.get('/api/users/:id', auth, ah(async (req, res) => {
   const u = await db.get('SELECT * FROM users WHERE id = ?', [id]);
   if (!u) return res.status(404).json({ error: 'User not found' });
   const self = id === req.user.id;
-  const viewer = self ? null : await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
-  if (!self && u.is_ai && Number(viewer?.allow_ai_profiles) !== 1) return res.status(404).json({ error: 'Profile not available' });
   // Profiles are only directly addressable by their owner or an existing match.
   if (!self && !(await isMatch(req.user.id, id))) return res.status(404).json({ error: 'User not found' });
   const blocked = await blockedIds(req.user.id);
@@ -1867,7 +1853,7 @@ app.get('/api/discover', auth, ah(async (req, res) => {
   };
 
   const candidates = all.filter(
-    (u) => !u.is_hidden_from_discover && (!u.is_ai || Number(me.allow_ai_profiles) === 1) && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
+    (u) => !u.is_hidden_from_discover && genderOk(u) && !swiped.has(u.id) && !blocked.has(u.id) && (u.age == null || (u.age >= minAge && u.age <= maxAge))
   );
 
   const result = [];
@@ -1898,7 +1884,6 @@ app.get('/api/nearby', auth, ah(async (req, res) => {
   const nearby = [];
   for (const user of users) {
     if (user.is_hidden_from_discover || blocked.has(user.id)) continue;
-    if (user.is_ai && Number(me.allow_ai_profiles) !== 1) continue;
     if (!showMeAllows(me.show_me, user.gender) || !showMeAllows(user.show_me, me.gender)) continue;
     if (user.age != null && (user.age < minAge || user.age > maxAge)) continue;
     if (user.lat == null || user.lng == null) continue;
@@ -1957,10 +1942,6 @@ async function checkConversationSend(senderId, receiverId) {
   if (!Number.isInteger(receiverId) || receiverId < 1) return { status: 404, error: 'Profile not available' };
   const target = await db.get('SELECT * FROM users WHERE id = ?', [receiverId]);
   if (!target) return { status: 404, error: 'Profile not available' };
-  if (target.is_ai) {
-    const sender = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [senderId]);
-    if (Number(sender?.allow_ai_profiles) !== 1) return { status: 403, error: 'Opt in to AI profiles in your Profile settings before messaging this account.' };
-  }
   if (senderId === receiverId) return { status: 400, error: 'You cannot message yourself' };
   if ((await blockedIds(senderId)).has(receiverId)) return { status: 403, error: 'You cannot message this person' };
   const matched = await isMatch(senderId, receiverId);
@@ -1990,6 +1971,61 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
     const message = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
     return { message, matched, quota: await unmatchedMessageQuota(senderId) };
   });
+}
+
+const aiReplyTails = new Map();
+
+async function createAiReplyForLatest(aiUserId, memberId) {
+  if (!getAiReplyConfig()) return null;
+  const aiProfile = await db.get('SELECT id, name, age, gender, city, bio, interests, is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
+  if (!aiProfile || !aiProfile.is_ai || aiProfile.is_hidden_from_discover) return null;
+  if ((await blockedIds(memberId)).has(aiUserId)) return null;
+
+  const history = await db.all(
+    `SELECT * FROM (
+       SELECT id, sender_id, receiver_id, text, created_at
+       FROM messages
+       WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+       ORDER BY id DESC LIMIT 24
+     ) recent ORDER BY id ASC`,
+    [aiUserId, memberId, memberId, aiUserId]
+  );
+  const latest = history[history.length - 1];
+  if (!latest || Number(latest.sender_id) !== Number(memberId) || !String(latest.text || '').trim()) return null;
+
+  const replyText = await generateReply(aiProfile, history);
+  if (!replyText) return null;
+
+  // Do not post a stale model response if the member has sent another message
+  // while the provider was generating; the queued follow-up will use the newer context.
+  const latestNow = await db.get(
+    'SELECT id, sender_id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) ORDER BY id DESC LIMIT 1',
+    [aiUserId, memberId, memberId, aiUserId]
+  );
+  const currentProfile = await db.get('SELECT is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
+  if (Number(latestNow?.id) !== Number(latest.id) || !currentProfile?.is_ai || currentProfile.is_hidden_from_discover || (await blockedIds(memberId)).has(aiUserId)) return null;
+
+  const info = await db.run(
+    'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, 0, NULL)',
+    [aiUserId, memberId, replyText]
+  );
+  const stored = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
+  const payload = { ...publicMessage(stored), created_at: isoTime(stored.created_at), conversationWith: aiUserId };
+  io.to(`user:${memberId}`).emit('message:new', payload);
+  return payload;
+}
+
+function queueAiReply(aiUserId, memberId) {
+  const key = `${aiUserId}:${memberId}`;
+  const previous = aiReplyTails.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(() => createAiReplyForLatest(aiUserId, memberId)).catch((error) => {
+    const detail = /^AI provider returned HTTP \d+$/.test(error.message) ? error.message : 'provider request failed';
+    console.warn('[ai-reply] Could not generate a reply:', detail);
+    return null;
+  });
+  aiReplyTails.set(key, next);
+  void next.finally(() => { if (aiReplyTails.get(key) === next) aiReplyTails.delete(key); });
+  return next;
 }
 
 async function swipeQuota(userId) {
@@ -2029,10 +2065,6 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   if (!['like', 'pass'].includes(type)) return res.status(400).json({ error: 'Invalid swipe type' });
   const target = await db.get('SELECT * FROM users WHERE id = ?', [parseInt(userId)]);
   if (!target || target.is_hidden_from_discover) return res.status(404).json({ error: 'Profile not available' });
-  if (target.is_ai) {
-    const viewer = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
-    if (Number(viewer?.allow_ai_profiles) !== 1) return res.status(403).json({ error: 'Opt in to AI profiles in your Profile settings before interacting with this account.' });
-  }
   if (target.id === req.user.id) return res.status(400).json({ error: 'You cannot swipe on yourself' });
   if ((await blockedIds(req.user.id)).has(target.id)) return res.status(403).json({ error: 'You have blocked this user' });
 
@@ -2173,7 +2205,8 @@ app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (
   const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
   io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
   void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
-  res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
+  const aiReply = await queueAiReply(otherId, req.user.id);
+  res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota, ai_reply: aiReply });
 }));
 
 app.post('/api/messages/:userId/image', auth, messageLimiter, writeLimiter, ah(async (req, res) => {
@@ -2196,7 +2229,8 @@ app.post('/api/messages/:userId/image', auth, messageLimiter, writeLimiter, ah(a
     const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
     io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
     void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
-    res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
+    const aiReply = caption ? await queueAiReply(otherId, req.user.id) : null;
+    res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota, ai_reply: aiReply });
   } catch (error) {
     if (imageKey) await storage.deletePrivateMedia(imageKey).catch(() => {});
     const status = error.statusCode === 400 || error.statusCode === 503 ? error.statusCode : 503;
@@ -2356,7 +2390,6 @@ app.get('/api/search', auth, ah(async (req, res) => {
   const results = [];
   for (const u of all) {
     if (blocked.has(u.id) || u.is_hidden_from_discover) continue;
-    if (u.is_ai && Number(me.allow_ai_profiles) !== 1) continue;
     if (!showMeAllows(me.show_me, u.gender)) continue;
     if (!showMeAllows(u.show_me, me.gender)) continue;
     if (u.age != null && (u.age < minAge || u.age > maxAge)) continue;
@@ -2402,10 +2435,7 @@ app.get('/api/search', auth, ah(async (req, res) => {
 
 // GET /api/interests — popular interests for the filter chips
 app.get('/api/interests', auth, ah(async (req, res) => {
-  const viewer = await db.get('SELECT allow_ai_profiles FROM users WHERE id = ?', [req.user.id]);
-  const rows = Number(viewer?.allow_ai_profiles) === 1
-    ? await db.all('SELECT interests FROM users')
-    : await db.all('SELECT interests FROM users WHERE is_ai = 0');
+  const rows = await db.all('SELECT interests FROM users');
   const counts = new Map();
   for (const r of rows) {
     let list = [];
@@ -2596,6 +2626,7 @@ io.on('connection', async (socket) => {
       socket.emit('message:new', { ...payload, conversationWith: targetId });
       void deliverUserNotification(targetId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
       reply({ ok: true, is_match: result.matched, unmatched_messages: result.quota });
+      void queueAiReply(targetId, socket.user.id);
     } catch (e) {
       console.error('socket message failed:', e.message);
       reply({ error: 'Message could not be sent' });
