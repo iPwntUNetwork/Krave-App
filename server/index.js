@@ -1,3 +1,5 @@
+process.env.TZ = 'Australia/Melbourne';
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -2100,6 +2102,53 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   res.json({ matched, match: matched ? await publicUser(target, { isMatch: true, viewerId: req.user.id }) : null, swipes: await swipeQuota(req.user.id) });
 }));
 
+// ---------- public chat rooms ----------
+const DEFAULT_CHAT_ROOM = 'Melbourne Lounge';
+
+async function ensureDefaultChatRoom() {
+  let room = await db.get('SELECT id, name, created_at FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [DEFAULT_CHAT_ROOM]);
+  if (room) return room;
+  try {
+    await db.run('INSERT INTO chat_rooms (name) VALUES (?)', [DEFAULT_CHAT_ROOM]);
+  } catch (error) {
+    // Another app instance may have created the default room at the same time.
+    room = await db.get('SELECT id, name, created_at FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [DEFAULT_CHAT_ROOM]);
+    if (!room) throw error;
+  }
+  return db.get('SELECT id, name, created_at FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [DEFAULT_CHAT_ROOM]);
+}
+
+app.get('/api/chat-rooms', auth, ah(async (req, res) => {
+  await ensureDefaultChatRoom();
+  const rooms = await db.all(
+    `SELECT r.id, r.name, r.created_at, COALESCE(u.name, 'KRAVE') AS creator_name,
+       (SELECT COUNT(*) FROM chat_room_messages m WHERE m.room_id = r.id) AS message_count
+     FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by
+     ORDER BY CASE WHEN LOWER(r.name) = LOWER(?) THEN 0 ELSE 1 END, LOWER(r.name)`,
+    [DEFAULT_CHAT_ROOM]
+  );
+  res.json(rooms.map((room) => ({ ...room, created_at: isoTime(room.created_at), message_count: Number(room.message_count) || 0 })));
+}));
+
+app.post('/api/chat-rooms', auth, ah(async (req, res) => {
+  const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 40) return res.status(400).json({ error: 'Room names must be between 2 and 40 characters.' });
+  const created = await db.get('SELECT COUNT(*) AS count FROM chat_rooms WHERE created_by = ?', [req.user.id]);
+  if (Number(created?.count) >= 10) return res.status(429).json({ error: 'You have reached the limit of 10 rooms you can create.' });
+  const exists = await db.get('SELECT id FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [name]);
+  if (exists) return res.status(409).json({ error: 'A room with that name already exists.' });
+  let result;
+  try {
+    result = await db.run('INSERT INTO chat_rooms (name, created_by) VALUES (?, ?)', [name, req.user.id]);
+  } catch (error) {
+    if (/unique|duplicate/i.test(error.message || '')) return res.status(409).json({ error: 'A room with that name already exists.' });
+    throw error;
+  }
+  const room = await db.get('SELECT id, name, created_at FROM chat_rooms WHERE id = ?', [result.lastInsertRowid]);
+  io.emit('chat-rooms:changed');
+  res.status(201).json({ ...room, created_at: isoTime(room.created_at) });
+}));
+
 // ---------- matches ----------
 app.get('/api/matches', auth, ah(async (req, res) => {
   const rows = await db.all(
@@ -2670,6 +2719,65 @@ io.on('connection', async (socket) => {
     }
   });
 
+  socket.on('chat-room:join', async ({ roomId } = {}, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const id = Number.parseInt(roomId, 10);
+    if (!Number.isInteger(id) || id < 1) return reply({ error: 'Invalid room.' });
+    try {
+      const room = await db.get('SELECT id, name FROM chat_rooms WHERE id = ?', [id]);
+      if (!room) return reply({ error: 'Room not found.' });
+      for (const joined of socket.rooms) {
+        if (joined.startsWith('chat-room:') && joined !== `chat-room:${id}`) await socket.leave(joined);
+      }
+      await socket.join(`chat-room:${id}`);
+      const rows = await db.all(
+        `SELECT m.id, m.room_id, m.sender_id, m.text, m.created_at,
+           u.name AS sender_name, u.avatar_url AS sender_avatar_url
+         FROM chat_room_messages m JOIN users u ON u.id = m.sender_id
+         WHERE m.room_id = ? ORDER BY m.id DESC LIMIT 60`,
+        [id]
+      );
+      const messages = rows.reverse().map((message) => ({ ...message, created_at: isoTime(message.created_at) }));
+      reply({ ok: true, room, messages });
+    } catch (error) {
+      console.error('chat room join failed:', error.message);
+      reply({ error: 'Could not join this room.' });
+    }
+  });
+
+  socket.on('chat-room:leave', ({ roomId } = {}) => {
+    const id = Number.parseInt(roomId, 10);
+    if (Number.isInteger(id) && id > 0) socket.leave(`chat-room:${id}`);
+  });
+
+  socket.on('chat-room:send', async ({ roomId, text } = {}, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const id = Number.parseInt(roomId, 10);
+    const messageText = String(text || '').trim();
+    const socketRoom = `chat-room:${id}`;
+    if (!Number.isInteger(id) || id < 1 || !messageText || messageText.length > 2000) {
+      return reply({ error: 'Room messages must contain between 1 and 2,000 characters.' });
+    }
+    if (!socket.rooms.has(socketRoom)) return reply({ error: 'Join the room before sending a message.' });
+    if (!messageAllowed(socket.user.id)) return reply({ error: 'Too many messages — slow down and try again shortly.' });
+    try {
+      const inserted = await db.run('INSERT INTO chat_room_messages (room_id, sender_id, text) VALUES (?, ?, ?)', [id, socket.user.id, messageText]);
+      const message = await db.get(
+        `SELECT m.id, m.room_id, m.sender_id, m.text, m.created_at,
+           u.name AS sender_name, u.avatar_url AS sender_avatar_url
+         FROM chat_room_messages m JOIN users u ON u.id = m.sender_id
+         WHERE m.id = ?`,
+        [inserted.lastInsertRowid]
+      );
+      const payload = { ...message, created_at: isoTime(message.created_at) };
+      io.to(socketRoom).emit('chat-room:message', payload);
+      reply({ ok: true, id: payload.id });
+    } catch (error) {
+      console.error('chat room message failed:', error.message);
+      reply({ error: 'Message could not be sent.' });
+    }
+  });
+
   socket.on('message:send', async ({ toUserId, text } = {}, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {};
     const t = (text || '').trim();
@@ -2757,6 +2865,7 @@ async function start() {
     await db.migrate();
     console.log('Postgres schema ready');
   }
+  await ensureDefaultChatRoom();
   if (storage.driver === 'r2') {
     const legacy = await db.all("SELECT url FROM photos WHERE url LIKE '/uploads/%' UNION SELECT avatar_url AS url FROM users WHERE avatar_url LIKE '/uploads/%'");
     let migrated = 0;

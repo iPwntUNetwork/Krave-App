@@ -143,7 +143,7 @@ function timeLeft(iso) {
 }
 
 // ---------------- Legal ----------------
-const LEGAL_VERSION = '2026-12-13.4';
+const LEGAL_VERSION = '2026-12-13.5';
 const LEGAL = {
   terms: {
     title: 'Terms of Service',
@@ -161,9 +161,9 @@ const LEGAL = {
     title: 'Privacy Policy',
     sections: [
       { heading: '1. Who handles your information', text: 'KRAVE App operates KRAVE and is responsible for the personal information described here. This policy explains what the app collects, why it is used, and the choices available to you.' },
-      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. When you host or watch a live broadcast, your live audio/video is transmitted in real time by our live-streaming provider; KRAVE does not record or store live broadcasts by default. We also keep notification preferences, reports, blocks, support requests, live-session metadata such as host, title, start/end times and broadcast safety consent, and account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys.' },
+      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes, direct messages, and public chat-room messages. Public chat-room messages are stored and can be read by members who join that room. When you host or watch a live broadcast, your live audio/video is transmitted in real time by our live-streaming provider; KRAVE does not record or store live broadcasts by default. We also keep notification preferences, reports, blocks, support requests, live-session metadata such as host, title, start/end times and broadcast safety consent, and account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys.' },
       { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching, chat and live broadcasts, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
-      { heading: '4. Photos and visibility', text: 'Public profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve those public images. Private photos and chat attachments are stored in a separate non-public object-storage bucket and delivered through KRAVE’s authenticated endpoints: private photos are available to the owner and current mutual matches, while a chat image is available only to the conversation participants and is blocked if either participant blocks the other. Removing private content deletes its stored object; public profile-photo caches may take up to about an hour to expire. An authorized viewer may still capture or save an image.' },
+      { heading: '4. Photos and visibility', text: 'Public profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve those public images. Private photos and chat attachments are stored in a separate non-public object-storage bucket and delivered through KRAVE’s authenticated endpoints: private photos are available to the owner and current mutual matches, while a chat image is available only to the conversation participants and is blocked if either participant blocks the other. Public chat-room messages are stored and visible to members who join that room. Removing private content deletes its stored object; public profile-photo caches may take up to about an hour to expire. An authorized viewer may still capture or save an image.' },
       { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, LiveKit to transmit live audio/video and process connection/session data needed for delivery, Resend for account-verification, password-reset, and optional notification emails; browser push services (such as the provider for your browser/device) when you opt in. KRAVE does not record or store broadcasts by default. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
       { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. You can change in-app, push, and email notification preferences there; push can be disabled per device, and push services may also need to be disabled in your device/browser settings. Account deletion removes the account and associated profile, photos, likes, messages, notification preferences, push subscriptions, and notification logs from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
 
@@ -237,6 +237,10 @@ function FAQPage() {
     {
       question: 'How do I report or block someone?',
       answer: <p>Open the person’s profile or conversation and use its safety options to report or block them. Blocking severs the match and conversation. For urgent danger, contact local emergency services.</p>,
+    },
+    {
+      question: 'How do chat rooms work?',
+      answer: <p>Join a public room or create your own. Messages are stored and can be read by members who join the room. Please do not share information in a room that you only intend for one person to see.</p>,
     },
     {
       question: 'I need help with my account or a privacy request. What should I do?',
@@ -1594,6 +1598,155 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile, onDeleteConversatio
   );
 }
 
+// ---------------- Public chat rooms ----------------
+function ChatRoomsScreen({ socket, me }) {
+  const [rooms, setRooms] = useState([]);
+  const [selectedRoom, setSelectedRoom] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [roomName, setRoomName] = useState('');
+  const [text, setText] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const bottomRef = useRef(null);
+
+  const loadRooms = async () => {
+    try { setRooms(await api.chatRooms()); }
+    catch (err) { setError(err.message || 'Could not load chat rooms.'); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { loadRooms(); }, []);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const refresh = () => loadRooms();
+    socket.on('chat-rooms:changed', refresh);
+    return () => socket.off('chat-rooms:changed', refresh);
+  }, [socket]);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const receive = (message) => {
+      if (Number(message.room_id) !== Number(selectedRoom?.id)) return;
+      setMessages((current) => current.some((item) => Number(item.id) === Number(message.id))
+        ? current
+        : [...current, message]);
+    };
+    socket.on('chat-room:message', receive);
+    return () => socket.off('chat-room:message', receive);
+  }, [socket, selectedRoom?.id]);
+
+  useEffect(() => {
+    if (!socket || !selectedRoom) return undefined;
+    const roomId = selectedRoom.id;
+    let active = true;
+    setMessages([]);
+    setError('');
+    const join = () => socket.emit('chat-room:join', { roomId }, (result) => {
+      if (!active) return;
+      if (!result?.ok) {
+        setError(result?.error || 'Could not join this room.');
+        return;
+      }
+      setMessages((current) => {
+        const combined = new Map(result.messages.map((message) => [Number(message.id), message]));
+        current.forEach((message) => combined.set(Number(message.id), message));
+        return [...combined.values()].sort((a, b) => Number(a.id) - Number(b.id));
+      });
+    });
+    socket.on('connect', join);
+    if (socket.connected) join();
+    return () => {
+      active = false;
+      socket.off('connect', join);
+      if (socket.connected) socket.emit('chat-room:leave', { roomId });
+    };
+  }, [socket, selectedRoom?.id]);
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [messages]);
+
+  const createRoom = async (event) => {
+    event.preventDefault();
+    const name = roomName.trim();
+    if (!name || creating) return;
+    setCreating(true);
+    setError('');
+    try {
+      const created = await api.createChatRoom(name);
+      setRooms((current) => [...current, { ...created, creator_name: me?.name || 'You', message_count: 0 }]);
+      setRoomName('');
+      setSelectedRoom(created);
+    } catch (err) { setError(err.message || 'Could not create this room.'); }
+    finally { setCreating(false); }
+  };
+
+  const sendMessage = (event) => {
+    event.preventDefault();
+    const value = text.trim();
+    if (!value || !selectedRoom || !socket || sending) return;
+    setSending(true);
+    setError('');
+    socket.emit('chat-room:send', { roomId: selectedRoom.id, text: value }, (result) => {
+      setSending(false);
+      if (result?.error) setError(result.error);
+      else setText('');
+    });
+  };
+
+  if (selectedRoom) {
+    return (
+      <section className="chat-rooms-screen">
+        <div className="room-chat-header">
+          <button type="button" className="btn-ghost" onClick={() => setSelectedRoom(null)}>← Rooms</button>
+          <div><h2>{selectedRoom.name}</h2><p>Public room · anyone can join</p></div>
+        </div>
+        {error && <p className="room-error" role="alert">{error}</p>}
+        <div className="room-messages" aria-live="polite">
+          {messages.length === 0 && <p className="room-empty">You’re in. Say hello to get the conversation started.</p>}
+          {messages.map((message) => {
+            const own = Number(message.sender_id) === Number(me?.id);
+            return (
+              <article className={`room-message${own ? ' own' : ''}`} key={message.id}>
+                <div className="room-message-meta"><strong>{own ? 'You' : message.sender_name}</strong><time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', timeZone: 'Australia/Melbourne' })}</time></div>
+                <p>{message.text}</p>
+              </article>
+            );
+          })}
+          <div ref={bottomRef} />
+        </div>
+        <form className="room-composer" onSubmit={sendMessage}>
+          <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} placeholder={`Message ${selectedRoom.name}…`} aria-label="Room message" />
+          <button className="btn-primary" disabled={!text.trim() || sending || !socket}>{sending ? 'Sending…' : 'Send'}</button>
+        </form>
+      </section>
+    );
+  }
+
+  return (
+    <section className="chat-rooms-screen">
+      <h2 className="screen-title">Chat rooms</h2>
+      <p className="rooms-intro">Join a public room and chat live with whoever’s there.</p>
+      {error && <p className="room-error" role="alert">{error}</p>}
+      <form className="room-create-form" onSubmit={createRoom}>
+        <label htmlFor="new-chat-room">Create a room</label>
+        <div><input id="new-chat-room" value={roomName} onChange={(event) => setRoomName(event.target.value)} maxLength={40} minLength={2} placeholder="Give your room a name" /><button className="btn-primary" disabled={creating || roomName.trim().length < 2}>{creating ? 'Creating…' : 'Create'}</button></div>
+        <small>Room names are public. You can create up to 10 rooms.</small>
+      </form>
+      <div className="chat-room-list">
+        {loading ? <p className="room-empty">Loading rooms…</p> : rooms.length === 0 ? <p className="room-empty">No rooms yet. Create one to get started.</p> : rooms.map((room) => (
+          <button type="button" className="chat-room-card" key={room.id} onClick={() => { setError(''); setSelectedRoom(room); }}>
+            <span className="chat-room-icon" aria-hidden="true">#</span>
+            <span className="chat-room-copy"><strong>{room.name}</strong><small>Created by {room.creator_name || 'KRAVE'} · {room.message_count || 0} messages</small></span>
+            <span className="chat-room-join">Join →</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 // ---------------- Chat ----------------
 function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile, onDeleteConversation }) {
   const [data, setData] = useState({ user: null, messages: [], is_match: false, unmatched_messages: { remaining: me?.unmatched_messages_remaining ?? 3 } });
@@ -2314,7 +2467,7 @@ export default function App() {
   const [booting, setBooting] = useState(!publicLegalKind && !publicAnnouncement && !publicFAQ);
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) return requested;
+    if (['discover', 'nearby', 'search', 'likes', 'matches', 'rooms', 'profile', 'live'].includes(requested)) return requested;
     if (window.location.pathname === '/live') return 'live';
     return window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover';
   });
@@ -2322,7 +2475,8 @@ export default function App() {
     if (liveHostActive && next !== 'live') return;
     setTab(next);
     const path = next === 'nearby' ? '/discover/nearby' : next === 'live' ? '/live' : '/';
-    if (window.location.pathname !== path) window.history.pushState(null, '', path);
+    const url = next === 'rooms' ? '/?tab=rooms' : path;
+    if (`${window.location.pathname}${window.location.search}` !== url) window.history.pushState(null, '', url);
   };
   const [liveHostActive, setLiveHostActive] = useState(false);
   const [chatWith, setChatWith] = useState(null);
@@ -2358,7 +2512,7 @@ export default function App() {
         return;
       }
       const requested = new URLSearchParams(window.location.search).get('tab');
-      if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) setTab(requested);
+      if (['discover', 'nearby', 'search', 'likes', 'matches', 'rooms', 'profile', 'live'].includes(requested)) setTab(requested);
       else if (window.location.pathname === '/live') setTab('live');
       else setTab(window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
     };
@@ -2551,6 +2705,7 @@ export default function App() {
               {tab === 'nearby' && <NearbyScreen me={me} onOpenProfile={openProfile} onGoProfile={() => navigate('profile')} />}
               {tab === 'likes' && <LikesScreen incomingLikes={me.incoming_likes} onGoDiscover={() => navigate('discover')} />}
               {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} onDeleteConversation={deleteConversation} isAdmin={me.is_admin} />}
+              {tab === 'rooms' && <ChatRoomsScreen socket={socket} me={me} />}
               {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} theme={theme} onThemeChange={changeTheme} />}
             </main>
             {!liveHostActive && <nav className="tabbar" aria-label="Main navigation">
@@ -2560,6 +2715,7 @@ export default function App() {
               <button className={tab === 'search' ? 'active' : ''} onClick={() => navigate('search')} aria-current={tab === 'search' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">🔍</span><span className="tabbar-label">Search</span></button>
               <button className={tab === 'likes' ? 'active' : ''} onClick={() => navigate('likes')} aria-current={tab === 'likes' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">✧</span><span className="tabbar-label">Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
               <button className={tab === 'matches' ? 'active' : ''} onClick={() => navigate('matches')} aria-current={tab === 'matches' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">◌</span><span className="tabbar-label">Chats{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
+              <button className={tab === 'rooms' ? 'active' : ''} onClick={() => navigate('rooms')} aria-current={tab === 'rooms' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">#</span><span className="tabbar-label">Rooms</span></button>
               <button className={tab === 'profile' ? 'active' : ''} onClick={() => navigate('profile')} aria-current={tab === 'profile' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">○</span><span className="tabbar-label">Profile</span></button>
             </nav>}
           </>
