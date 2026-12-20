@@ -480,7 +480,6 @@ async function publicUser(u, opts = {}) {
     name: u.name,
     age: u.age,
     gender: u.gender,
-    is_ai: Boolean(Number(u.is_ai)),
     bio: u.bio,
     interests,
     city: u.city,
@@ -2125,15 +2124,22 @@ app.get('/api/matches', auth, ah(async (req, res) => {
   const out = [];
   for (const u of rows) {
     if (blocked.has(u.id)) continue;
+    const clear = await db.get('SELECT cleared_through_id FROM conversation_clears WHERE user_id = ? AND other_user_id = ?', [req.user.id, u.id]);
+    const clearedThroughId = Number(clear?.cleared_through_id) || 0;
     const last = await db.get(
-      `SELECT * FROM messages
-       WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-       ORDER BY id DESC LIMIT 1`,
-      [req.user.id, u.id, u.id, req.user.id]
+      `SELECT m.* FROM messages m
+       WHERE ((m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?))
+         AND m.id > ?
+         AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)
+       ORDER BY m.id DESC LIMIT 1`,
+      [req.user.id, u.id, u.id, req.user.id, clearedThroughId, req.user.id]
     );
+    if ((clear && !last) || (!last && !Number(u.is_match))) continue;
     const unread = await db.get(
-      'SELECT COUNT(*) AS c FROM messages WHERE sender_id = ? AND receiver_id = ? AND read = 0',
-      [u.id, req.user.id]
+      `SELECT COUNT(*) AS c FROM messages m
+       WHERE m.sender_id = ? AND m.receiver_id = ? AND m.read = 0 AND m.id > ?
+         AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)`,
+      [u.id, req.user.id, clearedThroughId, req.user.id]
     );
     out.push({
       ...(await publicUser(u, { isMatch: Boolean(Number(u.is_match)), viewerId: req.user.id })),
@@ -2161,12 +2167,21 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
     [req.user.id, otherId, otherId, req.user.id]
   );
   if (other.is_hidden_from_discover && !matched && !priorMessage) return res.status(404).json({ error: 'Profile not available' });
-  await db.run('UPDATE messages SET read = 1 WHERE sender_id = ? AND receiver_id = ?', [otherId, req.user.id]);
+  const clear = await db.get('SELECT cleared_through_id FROM conversation_clears WHERE user_id = ? AND other_user_id = ?', [req.user.id, otherId]);
+  const clearedThroughId = Number(clear?.cleared_through_id) || 0;
+  await db.run(
+    `UPDATE messages SET read = 1
+     WHERE sender_id = ? AND receiver_id = ? AND id > ?
+       AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = messages.id AND h.user_id = ?)`,
+    [otherId, req.user.id, clearedThroughId, req.user.id]
+  );
   const messages = await db.all(
-    `SELECT * FROM messages
-     WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-     ORDER BY id ASC`,
-    [req.user.id, otherId, otherId, req.user.id]
+    `SELECT m.* FROM messages m
+     WHERE ((m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?))
+       AND m.id > ?
+       AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)
+     ORDER BY m.id ASC`,
+    [req.user.id, otherId, otherId, req.user.id, clearedThroughId, req.user.id]
   );
   res.json({
     user: await publicUser(other, { isMatch: matched, viewerId: req.user.id }),
@@ -2174,6 +2189,45 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
     unmatched_messages: await unmatchedMessageQuota(req.user.id),
     messages: messages.map((m) => ({ ...publicMessage(m), created_at: isoTime(m.created_at) })),
   });
+}));
+
+app.delete('/api/conversations/:userId', auth, writeLimiter, ah(async (req, res) => {
+  const otherId = Number.parseInt(req.params.userId, 10);
+  if (!Number.isInteger(otherId) || otherId < 1 || otherId === Number(req.user.id)) return res.status(400).json({ error: 'Choose a valid conversation' });
+  if (!await db.get('SELECT id FROM users WHERE id = ?', [otherId])) return res.status(404).json({ error: 'Conversation not found' });
+  const latest = await db.get(
+    'SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)',
+    [req.user.id, otherId, otherId, req.user.id]
+  );
+  const clearedThroughId = Number(latest?.id) || 0;
+  const matched = await isMatch(req.user.id, otherId);
+  if (!matched && !clearedThroughId) return res.status(404).json({ error: 'Conversation not found' });
+  await db.run(
+    `INSERT INTO conversation_clears (user_id, other_user_id, cleared_through_id) VALUES (?, ?, ?)
+     ON CONFLICT(user_id, other_user_id) DO UPDATE SET cleared_through_id = excluded.cleared_through_id`,
+    [req.user.id, otherId, clearedThroughId]
+  );
+  io.to(`user:${req.user.id}`).emit('conversation:cleared', { otherUserId: otherId, clearedThroughId });
+  res.json({ ok: true, clearedThroughId });
+}));
+
+app.delete('/api/messages/:userId/:messageId', auth, writeLimiter, ah(async (req, res) => {
+  const otherId = Number.parseInt(req.params.userId, 10);
+  const messageId = Number.parseInt(req.params.messageId, 10);
+  if (!Number.isInteger(otherId) || otherId < 1 || !Number.isInteger(messageId) || messageId < 1 || otherId === Number(req.user.id)) {
+    return res.status(400).json({ error: 'Choose a valid message' });
+  }
+  const message = await db.get(
+    'SELECT id FROM messages WHERE id = ? AND ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))',
+    [messageId, req.user.id, otherId, otherId, req.user.id]
+  );
+  if (!message) return res.status(404).json({ error: 'Message not found in this conversation' });
+  await db.run(
+    'INSERT INTO message_hides (user_id, message_id) VALUES (?, ?) ON CONFLICT(user_id, message_id) DO NOTHING',
+    [req.user.id, messageId]
+  );
+  io.to(`user:${req.user.id}`).emit('message:deleted', { messageId, conversationWith: otherId });
+  res.json({ ok: true });
 }));
 
 app.get('/api/message-images/:messageId', auth, ah(async (req, res) => {
@@ -2185,6 +2239,10 @@ app.get('/api/message-images/:messageId', auth, ah(async (req, res) => {
   const receiverId = Number(message.receiver_id);
   if (Number(req.user.id) !== senderId && Number(req.user.id) !== receiverId) return res.sendStatus(404);
   if ((await blockedIds(req.user.id)).has(Number(req.user.id) === senderId ? receiverId : senderId)) return res.sendStatus(404);
+  const otherId = Number(req.user.id) === senderId ? receiverId : senderId;
+  const clear = await db.get('SELECT cleared_through_id FROM conversation_clears WHERE user_id = ? AND other_user_id = ?', [req.user.id, otherId]);
+  if (Number(message.id) <= (Number(clear?.cleared_through_id) || 0)) return res.sendStatus(404);
+  if (await db.get('SELECT message_id FROM message_hides WHERE user_id = ? AND message_id = ?', [req.user.id, messageId])) return res.sendStatus(404);
   const media = await storage.getPrivateMedia(message.image_key);
   res.setHeader('Cache-Control', 'private, no-store, max-age=0');
   res.setHeader('Vary', 'Cookie, Authorization');

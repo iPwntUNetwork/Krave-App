@@ -508,10 +508,10 @@ export default function AdminPanel({ onClose }) {
 
           {!loading && tab === 'ai' && (
             <>
-              <div className="moderation-section-heading"><div><h3>AI agent accounts</h3><p>Create and maintain clearly disclosed AI profile accounts.</p></div></div>
-              <div className="moderation-ai-notice"><strong>AI profile accounts</strong><span>Active, clearly labeled profiles appear to members whose regular filters match and can reply automatically when the server AI provider is configured. AI accounts never swipe automatically. The system generates a random non-login credential, so no email or password is needed.</span></div>
+              <div className="moderation-section-heading"><div><h3>AI agent accounts</h3><p>Create and maintain managed profile accounts.</p></div></div>
+              <div className="moderation-ai-notice"><strong>AI profile accounts</strong><span>Active profiles appear to members whose regular filters match and can generate replies when the server provider is configured. Profiles do not swipe automatically. The system generates a random non-login credential, so no email or password is needed.</span></div>
               {aiLoading && <div className="moderation-loading"><span className="moderation-spinner" /> Loading AI profiles…</div>}
-              {!aiLoading && aiAgents.length === 0 && <div className="moderation-empty"><strong>No AI profiles yet</strong><p>Create an account profile below. The public profile will be labeled AI.</p></div>}
+              {!aiLoading && aiAgents.length === 0 && <div className="moderation-empty"><strong>No AI profiles yet</strong><p>Create an account profile below.</p></div>}
               {!aiLoading && aiAgents.length > 0 && <div className="moderation-list">
                 {aiAgents.map((agent) => (
                   <article className="moderation-card" key={agent.id}>

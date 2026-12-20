@@ -104,6 +104,8 @@ export const api = {
   swipe: (userId, type) => req('/swipe', { method: 'POST', body: JSON.stringify({ userId, type }) }),
   matches: () => req('/matches'),
   conversation: (userId) => req(`/messages/${userId}`),
+  clearConversation: (userId) => req(`/conversations/${userId}`, { method: 'DELETE' }),
+  deleteMessage: (userId, messageId) => req(`/messages/${userId}/${messageId}`, { method: 'DELETE' }),
   sendMessage: (userId, text) => req(`/messages/${userId}`, { method: 'POST', body: JSON.stringify({ text }) }),
   sendImageMessage: (userId, dataUrl, text = '') => req(`/messages/${userId}/image`, { method: 'POST', body: JSON.stringify({ dataUrl, text }) }),
   user: (id) => req(`/users/${id}`),
