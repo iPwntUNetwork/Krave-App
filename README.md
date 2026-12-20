@@ -42,7 +42,7 @@ KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R
    docker compose logs --tail=100 caddy app
    ```
 
-The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. The public R2 bucket stores profile photos; the separate private R2 bucket stores match-only photos and chat attachments and must remain non-public. Back up PostgreSQL and both R2 buckets appropriately; a Docker volume alone is not a backup.
+The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. The app and PostgreSQL server use the `Australia/Melbourne` timezone; timestamps remain stored as instants and are formatted for users in Melbourne time where needed. The public R2 bucket stores profile photos; the separate private R2 bucket stores match-only photos and chat attachments and must remain non-public. Back up PostgreSQL and both R2 buckets appropriately; a Docker volume alone is not a backup.
 
 ### Operations
 
@@ -157,6 +157,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
 - **Likes you** — blurred count teaser; liker identities are not sent to the client until a future premium entitlement is available
 - **Chat** — real-time text and image messages, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; remove individual messages or clear a conversation from your inbox without deleting the other person’s copy; images are privately stored and accessible only to conversation participants; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
+- **Chat rooms** — join the public Melbourne Lounge or create a room and chat live with other members who join; room messages are retained and visible to room members
 - **Presence** — "Active now" indicators tracked live over sockets
 - **Safety** — report with reasons, block severs matches/conversations both ways
 - **PWA** — installable to home screen with the KRAVE icon

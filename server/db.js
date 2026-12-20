@@ -98,6 +98,21 @@ CREATE TABLE IF NOT EXISTS messages (
   is_unmatched INTEGER NOT NULL DEFAULT 0,
   image_key TEXT
 );
+CREATE TABLE IF NOT EXISTS chat_rooms (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_rooms_created ON chat_rooms(created_at, id);
+CREATE TABLE IF NOT EXISTS chat_room_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_room_messages_room_id ON chat_room_messages(room_id, id);
 CREATE TABLE IF NOT EXISTS message_hides (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
@@ -267,6 +282,7 @@ function createPostgres() {
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+    options: '-c timezone=Australia/Melbourne',
     max: parseInt(process.env.DATABASE_POOL_MAX || '10', 10),
   });
 
@@ -375,6 +391,22 @@ CREATE TABLE IF NOT EXISTS messages (
   is_unmatched INTEGER NOT NULL DEFAULT 0,
   image_key TEXT
 );
+CREATE TABLE IF NOT EXISTS chat_rooms (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_rooms_name_lower ON chat_rooms(LOWER(name));
+CREATE INDEX IF NOT EXISTS idx_chat_rooms_created ON chat_rooms(created_at, id);
+CREATE TABLE IF NOT EXISTS chat_room_messages (
+  id SERIAL PRIMARY KEY,
+  room_id INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_chat_room_messages_room_id ON chat_room_messages(room_id, id);
 CREATE TABLE IF NOT EXISTS message_hides (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
