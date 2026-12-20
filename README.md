@@ -156,7 +156,7 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 - **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
 - **Likes you** — blurred count teaser; liker identities are not sent to the client until a future premium entitlement is available
-- **Chat** — real-time text and image messages, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; images are privately stored and accessible only to conversation participants; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
+- **Chat** — real-time text and image messages, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; remove individual messages or clear a conversation from your inbox without deleting the other person’s copy; images are privately stored and accessible only to conversation participants; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
 - **Presence** — "Active now" indicators tracked live over sockets
 - **Safety** — report with reasons, block severs matches/conversations both ways
 - **PWA** — installable to home screen with the KRAVE icon

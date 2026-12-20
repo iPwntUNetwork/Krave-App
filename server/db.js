@@ -98,6 +98,19 @@ CREATE TABLE IF NOT EXISTS messages (
   is_unmatched INTEGER NOT NULL DEFAULT 0,
   image_key TEXT
 );
+CREATE TABLE IF NOT EXISTS message_hides (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  PRIMARY KEY(user_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_hides_message ON message_hides(message_id, user_id);
+CREATE TABLE IF NOT EXISTS conversation_clears (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  other_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cleared_through_id BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, other_user_id),
+  CHECK(user_id <> other_user_id)
+);
 CREATE TABLE IF NOT EXISTS blocks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -361,6 +374,19 @@ CREATE TABLE IF NOT EXISTS messages (
   read INTEGER DEFAULT 0,
   is_unmatched INTEGER NOT NULL DEFAULT 0,
   image_key TEXT
+);
+CREATE TABLE IF NOT EXISTS message_hides (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  PRIMARY KEY(user_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_hides_message ON message_hides(message_id, user_id);
+CREATE TABLE IF NOT EXISTS conversation_clears (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  other_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cleared_through_id BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, other_user_id),
+  CHECK(user_id <> other_user_id)
 );
 CREATE TABLE IF NOT EXISTS blocks (
   id SERIAL PRIMARY KEY,
