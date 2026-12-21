@@ -22,6 +22,7 @@ const {
 const db = require('./db');
 const storage = require('./storage');
 const { generateReply, getConfig: getAiReplyConfig } = require('./ai-replies');
+const { getAiReplyDelayMs, wait: waitForAiReply } = require('./ai-reply-timing');
 
 const app = express();
 const server = http.createServer(app);
@@ -1982,15 +1983,22 @@ async function createAiReplyForLatest(aiUserId, memberId) {
   if (!aiProfile || !aiProfile.is_ai || aiProfile.is_hidden_from_discover) return null;
   if ((await blockedIds(memberId)).has(aiUserId)) return null;
 
-  const history = await db.all(
-    `SELECT * FROM (
+  const historyQuery = `SELECT * FROM (
        SELECT id, sender_id, receiver_id, text, created_at
        FROM messages
        WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
        ORDER BY id DESC LIMIT 24
-     ) recent ORDER BY id ASC`,
-    [aiUserId, memberId, memberId, aiUserId]
-  );
+     ) recent ORDER BY id ASC`;
+  const historyParams = [aiUserId, memberId, memberId, aiUserId];
+  const initialHistory = await db.all(historyQuery, historyParams);
+  const initialLatest = initialHistory[initialHistory.length - 1];
+  if (!initialLatest || Number(initialLatest.sender_id) !== Number(memberId) || !String(initialLatest.text || '').trim()) return null;
+
+  await waitForAiReply(getAiReplyDelayMs(initialHistory, aiUserId));
+
+  const currentProfileBeforeReply = await db.get('SELECT is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
+  if (!currentProfileBeforeReply?.is_ai || currentProfileBeforeReply.is_hidden_from_discover || (await blockedIds(memberId)).has(aiUserId)) return null;
+  const history = await db.all(historyQuery, historyParams);
   const latest = history[history.length - 1];
   if (!latest || Number(latest.sender_id) !== Number(memberId) || !String(latest.text || '').trim()) return null;
 
@@ -2312,8 +2320,10 @@ app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (
   const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
   io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
   void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
-  const aiReply = await queueAiReply(otherId, req.user.id);
-  res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota, ai_reply: aiReply });
+  // Keep the send request responsive; the AI reply is generated later and
+  // delivered over the conversation socket when its randomized delay expires.
+  void queueAiReply(otherId, req.user.id);
+  res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
 }));
 
 app.post('/api/messages/:userId/image', auth, messageLimiter, writeLimiter, ah(async (req, res) => {
@@ -2336,8 +2346,8 @@ app.post('/api/messages/:userId/image', auth, messageLimiter, writeLimiter, ah(a
     const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
     io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
     void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
-    const aiReply = caption ? await queueAiReply(otherId, req.user.id) : null;
-    res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota, ai_reply: aiReply });
+    if (caption) void queueAiReply(otherId, req.user.id);
+    res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
   } catch (error) {
     if (imageKey) await storage.deletePrivateMedia(imageKey).catch(() => {});
     const status = error.statusCode === 400 || error.statusCode === 503 ? error.statusCode : 503;

@@ -1764,18 +1764,23 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile, 
     getRuntimeConfig().then((config) => setImageStorageEnabled(config.privateMediaEnabled === true));
   }, []);
 
-  useEffect(() => {
-    api.conversation(userId).then((conversation) => {
+  const refreshConversation = useCallback(async () => {
+    try {
+      const conversation = await api.conversation(userId);
       setData(conversation);
       onQuotaChange?.({ unmatched_messages_remaining: conversation.unmatched_messages?.remaining });
-    }).catch(() => {});
+    } catch { /* keep the current conversation if a refresh fails */ }
   }, [userId, onQuotaChange]);
+
+  useEffect(() => { refreshConversation(); }, [refreshConversation]);
 
   useEffect(() => {
     if (!socket) return;
     const onMsg = (msg) => {
       if (msg.conversationWith === userId || msg.sender_id === userId || msg.receiver_id === userId) {
-        setData((d) => ({ ...d, messages: [...d.messages, msg] }));
+        setData((d) => d.messages.some((message) => Number(message.id) === Number(msg.id))
+          ? d
+          : { ...d, messages: [...d.messages, msg] });
       }
     };
     const onTyping = ({ fromUserId, isTyping }) => {
@@ -1790,16 +1795,18 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile, 
       if (Number(otherUserId) === Number(userId)) setData((d) => ({ ...d, messages: [] }));
     };
     socket.on('message:new', onMsg);
+    socket.on('connect', refreshConversation);
     socket.on('typing', onTyping);
     socket.on('message:deleted', onDeleted);
     socket.on('conversation:cleared', onCleared);
     return () => {
       socket.off('message:new', onMsg);
+      socket.off('connect', refreshConversation);
       socket.off('typing', onTyping);
       socket.off('message:deleted', onDeleted);
       socket.off('conversation:cleared', onCleared);
     };
-  }, [socket, userId]);
+  }, [socket, userId, refreshConversation]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
