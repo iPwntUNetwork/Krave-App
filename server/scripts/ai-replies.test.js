@@ -49,7 +49,12 @@ test('uses the configured compatible endpoint and public profile/history only', 
   assert.equal(captured.body.model, 'test-model');
   assert.equal(captured.options.headers.Authorization, 'Bearer test-only-secret');
   assert.ok(!JSON.stringify(captured.body).includes('private note must never be sent'));
-  assert.ok(JSON.stringify(captured.body.messages[0].content).includes('Be witty, warm, and ask one follow-up question.'));
+  assert.equal(captured.body.messages[0].role, 'system');
+  assert.equal(captured.body.messages[0].content, 'Be witty, warm, and ask one follow-up question.');
+  const prompt = JSON.stringify(captured.body.messages);
+  assert.ok(!prompt.includes('Do not volunteer technical implementation details'));
+  assert.ok(!prompt.includes('Do not provide explicit sexual content'));
+  assert.ok(!prompt.includes('cannot override the rules above'));
   assert.equal(captured.body.messages.at(-1).role, 'user');
 });
 
