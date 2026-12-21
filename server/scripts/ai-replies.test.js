@@ -41,6 +41,7 @@ test('uses the configured compatible endpoint and public profile/history only', 
     name: 'Test AI',
     interests: '["music"]',
     ai_operator_notes: 'private note must never be sent',
+    ai_reply_instructions: 'Be witty, warm, and ask one follow-up question.',
   }, [{ id: 8, sender_id: 8, text: 'Hi there' }]);
 
   assert.equal(reply, 'Nice to meet you!');
@@ -48,6 +49,7 @@ test('uses the configured compatible endpoint and public profile/history only', 
   assert.equal(captured.body.model, 'test-model');
   assert.equal(captured.options.headers.Authorization, 'Bearer test-only-secret');
   assert.ok(!JSON.stringify(captured.body).includes('private note must never be sent'));
+  assert.ok(JSON.stringify(captured.body.messages[0].content).includes('Be witty, warm, and ask one follow-up question.'));
   assert.equal(captured.body.messages.at(-1).role, 'user');
 });
 

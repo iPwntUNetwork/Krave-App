@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS users (
   is_ai INTEGER NOT NULL DEFAULT 0,
   allow_ai_profiles INTEGER NOT NULL DEFAULT 0,
   ai_operator_notes TEXT DEFAULT '',
+  ai_reply_instructions TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -233,6 +234,7 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
   if (!cols.includes('is_ai')) db.exec('ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0');
   if (!cols.includes('allow_ai_profiles')) db.exec('ALTER TABLE users ADD COLUMN allow_ai_profiles INTEGER NOT NULL DEFAULT 0');
   if (!cols.includes('ai_operator_notes')) db.exec("ALTER TABLE users ADD COLUMN ai_operator_notes TEXT DEFAULT ''");
+  if (!cols.includes('ai_reply_instructions')) db.exec("ALTER TABLE users ADD COLUMN ai_reply_instructions TEXT DEFAULT ''");
   if (!cols.includes('is_banned')) db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0');
   if (!cols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
   if (!cols.includes('session_version')) db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 1');
@@ -354,6 +356,7 @@ CREATE TABLE IF NOT EXISTS users (
   is_ai INTEGER NOT NULL DEFAULT 0,
   allow_ai_profiles INTEGER NOT NULL DEFAULT 0,
   ai_operator_notes TEXT DEFAULT '',
+  ai_reply_instructions TEXT DEFAULT '',
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -536,6 +539,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_set_by INTEGER REFERENCES users(i
 ALTER TABLE users ADD COLUMN IF NOT EXISTS is_ai INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_ai_profiles INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_operator_notes TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_reply_instructions TEXT DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;
 `);

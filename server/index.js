@@ -1299,6 +1299,7 @@ function serializeAiAgent(user) {
     city: user.city || '',
     avatar_url: safeMediaUrl(user.avatar_url),
     operator_notes: user.ai_operator_notes || '',
+    reply_instructions: user.ai_reply_instructions || '',
     active: Number(user.is_hidden_from_discover) !== 1,
     created_at: isoTime(user.created_at),
   };
@@ -1306,7 +1307,7 @@ function serializeAiAgent(user) {
 
 app.get('/api/admin/ai-agents', adminAuth, ah(async (req, res) => {
   const rows = await db.all(
-    `SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at
+    `SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at
      FROM users WHERE is_ai = 1 ORDER BY created_at DESC, id DESC`
   );
   res.setHeader('Cache-Control', 'no-store');
@@ -1321,6 +1322,7 @@ app.post('/api/admin/ai-agents', adminAuth, writeLimiter, ah(async (req, res) =>
   const cityInput = String(body.city || '').trim().slice(0, 80);
   const bio = String(body.bio || '').trim().slice(0, 1000);
   const operatorNotes = String(body.operatorNotes || '').trim().slice(0, 5000);
+  const replyInstructions = String(body.replyInstructions || '').trim().slice(0, 2000);
   const interests = parseAiAgentInterests(body.interests);
   const showMe = ['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe) ? body.showMe : 'everyone';
   if (!name) return res.status(400).json({ error: 'Add a display name for the AI profile' });
@@ -1335,12 +1337,12 @@ app.post('/api/admin/ai-agents', adminAuth, writeLimiter, ah(async (req, res) =>
   const neverUsedPassword = crypto.randomBytes(48).toString('base64url');
   const passwordHash = bcrypt.hashSync(neverUsedPassword, BCRYPT_ROUNDS);
   const result = await db.run(
-    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, is_ai, ai_operator_notes, is_hidden_from_discover)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)` ,
-    [privateEmail, passwordHash, name, age, gender, bio, JSON.stringify(interests), location.lat, location.lng, location.city, showMe, operatorNotes, body.active === false ? 1 : 0]
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, is_ai, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)` ,
+    [privateEmail, passwordHash, name, age, gender, bio, JSON.stringify(interests), location.lat, location.lng, location.city, showMe, operatorNotes, replyInstructions, body.active === false ? 1 : 0]
   );
   const created = await db.get(
-    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at FROM users WHERE id = ?',
+    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at FROM users WHERE id = ?',
     [result.lastInsertRowid]
   );
   res.status(201).json(serializeAiAgent(created));
@@ -1359,6 +1361,7 @@ app.patch('/api/admin/ai-agents/:id', adminAuth, writeLimiter, ah(async (req, re
   const cityInput = body.city == null ? current.city : String(body.city).trim().slice(0, 80);
   const interests = body.interests == null ? parseAiAgentInterests(current.interests) : parseAiAgentInterests(body.interests);
   const operatorNotes = body.operatorNotes == null ? (current.ai_operator_notes || '') : String(body.operatorNotes).trim().slice(0, 5000);
+  const replyInstructions = body.replyInstructions == null ? (current.ai_reply_instructions || '') : String(body.replyInstructions).trim().slice(0, 2000);
   const showMe = body.showMe == null ? (current.show_me || 'everyone') : (['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe) ? body.showMe : 'everyone');
   if (!name) return res.status(400).json({ error: 'Add a display name for the AI profile' });
   if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: 'Age must be an integer from 18 to 99' });
@@ -1371,12 +1374,12 @@ app.patch('/api/admin/ai-agents/:id', adminAuth, writeLimiter, ah(async (req, re
   if (body.active != null && typeof body.active !== 'boolean') return res.status(400).json({ error: 'Active must be true or false' });
   const active = body.active == null ? Number(current.is_hidden_from_discover) !== 1 : body.active;
   await db.run(
-    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, city = ?, lat = ?, lng = ?, show_me = ?, ai_operator_notes = ?, is_hidden_from_discover = ?
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, city = ?, lat = ?, lng = ?, show_me = ?, ai_operator_notes = ?, ai_reply_instructions = ?, is_hidden_from_discover = ?
      WHERE id = ? AND is_ai = 1`,
-    [name, age, gender, bio, JSON.stringify(interests), location.city, location.lat, location.lng, showMe, operatorNotes, active ? 0 : 1, id]
+    [name, age, gender, bio, JSON.stringify(interests), location.city, location.lat, location.lng, showMe, operatorNotes, replyInstructions, active ? 0 : 1, id]
   );
   const updated = await db.get(
-    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at FROM users WHERE id = ?',
+    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at FROM users WHERE id = ?',
     [id]
   );
   res.json(serializeAiAgent(updated));
@@ -1394,7 +1397,7 @@ app.post('/api/admin/ai-agents/:id/photos', adminAuth, writeLimiter, ah(async (r
     const url = await storage.savePhoto(id, dataUrl);
     await db.run('INSERT INTO photos (user_id, url, position) VALUES (?, ?, ?)', [id, url, count]);
     if (!agent.avatar_url) await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [url, id]);
-    const updated = await db.get('SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, is_hidden_from_discover, created_at FROM users WHERE id = ?', [id]);
+    const updated = await db.get('SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at FROM users WHERE id = ?', [id]);
     res.status(201).json(serializeAiAgent(updated));
   } catch (error) {
     const status = error.statusCode === 400 || error.status === 413 ? (error.status || 400) : 503;
@@ -1979,7 +1982,7 @@ const aiReplyTails = new Map();
 
 async function createAiReplyForLatest(aiUserId, memberId) {
   if (!getAiReplyConfig()) return null;
-  const aiProfile = await db.get('SELECT id, name, age, gender, city, bio, interests, is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
+  const aiProfile = await db.get('SELECT id, name, age, gender, city, bio, interests, ai_reply_instructions, is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
   if (!aiProfile || !aiProfile.is_ai || aiProfile.is_hidden_from_discover) return null;
   if ((await blockedIds(memberId)).has(aiUserId)) return null;
 

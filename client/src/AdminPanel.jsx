@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 
-const EMPTY_AI_FORM = { name: '', age: '25', gender: 'Female', city: '', showMe: 'everyone', bio: '', interests: '', operatorNotes: '', active: true };
+const EMPTY_AI_FORM = { name: '', age: '25', gender: 'Female', city: '', showMe: 'everyone', bio: '', interests: '', operatorNotes: '', replyInstructions: '', active: true };
 
 const JAIL_DURATIONS = [
   { label: '1 hour', value: '1' },
@@ -134,7 +134,7 @@ export default function AdminPanel({ onClose }) {
     setAiForm({
       name: agent.name || '', age: String(agent.age || 25), gender: agent.gender || '', city: agent.city || '',
       showMe: agent.show_me || 'everyone', bio: agent.bio || '', interests: (agent.interests || []).join(', '),
-      operatorNotes: agent.operator_notes || '', active: agent.active,
+      operatorNotes: agent.operator_notes || '', replyInstructions: agent.reply_instructions || '', active: agent.active,
     });
     setError('');
     setNotice('');
@@ -523,6 +523,7 @@ export default function AdminPanel({ onClose }) {
                     </div>
                     {agent.bio && <p className="moderation-ai-bio">{agent.bio}</p>}
                     {agent.operator_notes && <p className="moderation-ai-notes"><strong>Private notes:</strong> {agent.operator_notes}</p>}
+                    {agent.reply_instructions && <p className="moderation-ai-notes"><strong>Reply style:</strong> {agent.reply_instructions}</p>}
                     <div className="moderation-actions">
                       <button className="btn-ghost" onClick={() => editAiAgent(agent)}>Edit account setup</button>
                       <button className="btn-ghost" onClick={() => togglePhotos(agent.id)} disabled={photosLoading}>{photosFor === agent.id ? 'Hide photos' : 'Review photos'}</button>
@@ -535,7 +536,7 @@ export default function AdminPanel({ onClose }) {
               </div>}
               <form className="moderation-ai-form" onSubmit={saveAiAgent}>
                 <h4>{editingAiId ? `Edit AI account #${editingAiId}` : 'Set up an AI agent account'}</h4>
-                <p>Configure the public profile and private operator notes. The private notes are not shown to members and are not sent to a model.</p>
+                <p>Configure the public profile, private operator notes, and this profile’s reply style. Reply style instructions are sent to the configured model; private operator notes are not.</p>
                 <div className="moderation-ai-fields">
                   <label>Display name<input value={aiForm.name} maxLength={60} onChange={(event) => setAiForm({ ...aiForm, name: event.target.value })} required /></label>
                   <label>Age<input type="number" min="18" max="99" step="1" value={aiForm.age} onChange={(event) => setAiForm({ ...aiForm, age: event.target.value })} required /></label>
@@ -544,6 +545,7 @@ export default function AdminPanel({ onClose }) {
                   <label className="moderation-ai-wide">Suburb / city<input value={aiForm.city} maxLength={80} onChange={(event) => setAiForm({ ...aiForm, city: event.target.value })} placeholder="For example, Melbourne" required /></label>
                   <label className="moderation-ai-wide">About me<textarea value={aiForm.bio} maxLength={1000} rows={4} onChange={(event) => setAiForm({ ...aiForm, bio: event.target.value })} placeholder="Visible to members whose regular profile filters match" /></label>
                   <label className="moderation-ai-wide">Interests <small>Comma-separated, up to 20</small><input value={aiForm.interests} onChange={(event) => setAiForm({ ...aiForm, interests: event.target.value })} placeholder="Music, food, travel" /></label>
+                  <label className="moderation-ai-wide">Reply style / instructions <small>Private admin-only guidance, up to 2,000 characters. Used for tone and interaction style; it cannot override the system safety rules.</small><textarea value={aiForm.replyInstructions} maxLength={2000} rows={4} onChange={(event) => setAiForm({ ...aiForm, replyInstructions: event.target.value })} placeholder="For example: Be upbeat and playful, keep replies brief, and ask one thoughtful follow-up question at a time." /></label>
                   <label className="moderation-ai-wide">Private operator notes<textarea value={aiForm.operatorNotes} maxLength={5000} rows={4} onChange={(event) => setAiForm({ ...aiForm, operatorNotes: event.target.value })} placeholder="Private admin-only context. Not sent to the reply model." /></label>
                   <label className="moderation-ai-active"><input type="checkbox" checked={aiForm.active} onChange={(event) => setAiForm({ ...aiForm, active: event.target.checked })} /><span>Show this AI profile to members matching regular filters</span></label>
                 </div>
