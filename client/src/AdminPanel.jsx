@@ -2,6 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { api } from './api';
 
 const EMPTY_AI_FORM = { name: '', age: '25', gender: 'Female', city: '', showMe: 'everyone', bio: '', interests: '', operatorNotes: '', replyInstructions: '', active: true };
+const EMPTY_AI_SETTINGS = {
+  enabled: true, baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', apiKeyConfigured: false, providerReady: false,
+  temperature: 0.8, maxTokens: 160, maxContextMessages: 24, timeoutSeconds: 25,
+  firstDelayMinSeconds: 0, firstDelayMaxSeconds: 0, activeDelayMinSeconds: 0, activeDelayMaxSeconds: 0,
+  resumedDelayMinSeconds: 0, resumedDelayMaxSeconds: 0,
+  runtimeStatus: { state: 'idle', detail: 'No AI reply attempt recorded yet.', updatedAt: null },
+};
 
 const JAIL_DURATIONS = [
   { label: '1 hour', value: '1' },
@@ -49,6 +56,11 @@ export default function AdminPanel({ onClose }) {
   const [selectedPhotoId, setSelectedPhotoId] = useState(null);
   const [aiAgents, setAiAgents] = useState([]);
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiSettings, setAiSettings] = useState(EMPTY_AI_SETTINGS);
+  const [aiSettingsLoading, setAiSettingsLoading] = useState(false);
+  const [aiSettingsSaving, setAiSettingsSaving] = useState(false);
+  const [aiApiKey, setAiApiKey] = useState('');
+  const [clearAiApiKey, setClearAiApiKey] = useState(false);
   const [aiForm, setAiForm] = useState(EMPTY_AI_FORM);
   const [editingAiId, setEditingAiId] = useState(null);
 
@@ -101,13 +113,39 @@ export default function AdminPanel({ onClose }) {
 
   const loadAiAgents = useCallback(async () => {
     setAiLoading(true);
+    setAiSettingsLoading(true);
     setError('');
-    try { setAiAgents(await api.adminAiAgents()); }
-    catch (err) { setError(err.message || 'Could not load AI profiles.'); }
-    finally { setAiLoading(false); }
+    try {
+      const [agents, settings] = await Promise.all([api.adminAiAgents(), api.adminAiSettings()]);
+      setAiAgents(agents);
+      setAiSettings(settings);
+    } catch (err) { setError(err.message || 'Could not load AI settings and profiles.'); }
+    finally { setAiLoading(false); setAiSettingsLoading(false); }
   }, []);
 
   useEffect(() => { if (tab === 'ai') loadAiAgents(); }, [tab, loadAiAgents]);
+
+  const saveAiSettings = async (event) => {
+    event.preventDefault();
+    setAiSettingsSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const numericFields = [
+        'temperature', 'maxTokens', 'maxContextMessages', 'timeoutSeconds',
+        'firstDelayMinSeconds', 'firstDelayMaxSeconds', 'activeDelayMinSeconds', 'activeDelayMaxSeconds',
+        'resumedDelayMinSeconds', 'resumedDelayMaxSeconds',
+      ];
+      const payload = { ...aiSettings, apiKey: aiApiKey, clearApiKey };
+      for (const key of numericFields) payload[key] = Number(aiSettings[key]);
+      const saved = await api.updateAdminAiSettings(payload);
+      setAiSettings(saved);
+      setAiApiKey('');
+      setClearAiApiKey(false);
+      setNotice('AI settings saved.');
+    } catch (err) { setError(err.message || 'Could not save AI settings.'); }
+    finally { setAiSettingsSaving(false); }
+  };
 
   const searchUsers = async (event) => {
     event?.preventDefault();
@@ -508,6 +546,33 @@ export default function AdminPanel({ onClose }) {
 
           {!loading && tab === 'ai' && (
             <>
+              <div className="moderation-section-heading"><div><h3>AI settings</h3><p>View and edit the provider, request limits, and reply timing used by every managed AI profile.</p></div></div>
+              <form className="moderation-ai-form" onSubmit={saveAiSettings}>
+                <div className="moderation-ai-fields">
+                  <label className="moderation-ai-active"><input type="checkbox" checked={aiSettings.enabled} onChange={(event) => setAiSettings({ ...aiSettings, enabled: event.target.checked })} /><span>Enable AI replies</span></label>
+                  <label>Provider API base URL<input value={aiSettings.baseUrl} onChange={(event) => setAiSettings({ ...aiSettings, baseUrl: event.target.value })} maxLength={500} required /></label>
+                  <label>Model<input value={aiSettings.model} onChange={(event) => setAiSettings({ ...aiSettings, model: event.target.value })} maxLength={120} required /></label>
+                  <label className="moderation-ai-wide">Provider API key <small>{aiSettings.apiKeyConfigured ? 'A key is configured. It is write-only and never returned to the browser; leave blank to keep it.' : 'No key is configured. Enter the provider key here.'}</small><input type="password" value={aiApiKey} onChange={(event) => { setAiApiKey(event.target.value); setClearAiApiKey(false); }} autoComplete="new-password" placeholder={aiSettings.apiKeyConfigured ? 'Leave blank to keep current key' : 'Enter provider API key'} /></label>
+                  {aiSettings.apiKeyConfigured && <label className="moderation-ai-active"><input type="checkbox" checked={clearAiApiKey} onChange={(event) => setClearAiApiKey(event.target.checked)} /><span>Clear the saved provider key</span></label>}
+                  <label>Temperature<input type="number" min="0" max="2" step="0.1" value={aiSettings.temperature} onChange={(event) => setAiSettings({ ...aiSettings, temperature: event.target.value })} /></label>
+                  <label>Maximum reply tokens<input type="number" min="1" max="8192" step="1" value={aiSettings.maxTokens} onChange={(event) => setAiSettings({ ...aiSettings, maxTokens: event.target.value })} /></label>
+                  <label>Conversation messages sent<input type="number" min="1" max="50" step="1" value={aiSettings.maxContextMessages} onChange={(event) => setAiSettings({ ...aiSettings, maxContextMessages: event.target.value })} /></label>
+                  <label>Provider timeout (seconds)<input type="number" min="1" max="180" step="1" value={aiSettings.timeoutSeconds} onChange={(event) => setAiSettings({ ...aiSettings, timeoutSeconds: event.target.value })} /></label>
+                  {[
+                    ['first', 'First reply delay'],
+                    ['active', 'Ongoing chat delay'],
+                    ['resumed', 'Resumed chat delay'],
+                  ].map(([prefix, label]) => <React.Fragment key={prefix}>
+                    <label>{label} minimum (seconds)<input type="number" min="0" max="3600" step="1" value={aiSettings[`${prefix}DelayMinSeconds`]} onChange={(event) => setAiSettings({ ...aiSettings, [`${prefix}DelayMinSeconds`]: event.target.value })} /></label>
+                    <label>{label} maximum (seconds)<input type="number" min="0" max="3600" step="1" value={aiSettings[`${prefix}DelayMaxSeconds`]} onChange={(event) => setAiSettings({ ...aiSettings, [`${prefix}DelayMaxSeconds`]: event.target.value })} /></label>
+                  </React.Fragment>)}
+                  <div className="moderation-ai-wide moderation-ai-notice"><strong>Reply status: {aiSettings.runtimeStatus?.state || 'unknown'} · {aiSettings.providerReady ? 'Provider configured' : 'Provider not ready'}</strong><span>{aiSettings.runtimeStatus?.detail || 'No AI reply attempt recorded yet.'}{aiSettings.runtimeStatus?.updatedAt ? ` Updated ${formatDate(aiSettings.runtimeStatus.updatedAt)}.` : ''}{aiSettings.runtimeStatus?.profileId ? ` Profile #${aiSettings.runtimeStatus.profileId}.` : ''}</span></div>
+                </div>
+                <div className="moderation-actions">
+                  <button className="moderation-primary" type="submit" disabled={aiSettingsSaving}>{aiSettingsSaving ? 'Saving…' : 'Save AI settings'}</button>
+                  <button className="btn-ghost" type="button" onClick={loadAiAgents} disabled={aiSettingsLoading}>{aiSettingsLoading ? 'Refreshing…' : 'Refresh status'}</button>
+                </div>
+              </form>
               <div className="moderation-section-heading"><div><h3>AI agent accounts</h3><p>Create and maintain managed profile accounts.</p></div></div>
               <div className="moderation-ai-notice"><strong>AI profile accounts</strong><span>Active profiles appear to members whose regular filters match and can generate replies when the server provider is configured. Profiles do not swipe automatically. The system generates a random non-login credential, so no email or password is needed.</span></div>
               {aiLoading && <div className="moderation-loading"><span className="moderation-spinner" /> Loading AI profiles…</div>}

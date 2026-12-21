@@ -25,6 +25,28 @@ test('replies are disabled when the server API key is absent', async () => {
   assert.equal(await generateReply({ id: 1 }, []), null);
 });
 
+test('moderation provider settings override environment and can disable replies', () => {
+  process.env.AI_API_KEY = 'environment-secret';
+  process.env.AI_MODEL = 'environment-model';
+  const config = getConfig({
+    apiKey: 'panel-secret',
+    baseUrl: 'https://panel-provider.test/v1',
+    model: 'panel-model',
+    temperature: 0.25,
+    maxTokens: 80,
+    maxContextMessages: 12,
+    timeoutSeconds: 8,
+  });
+  assert.equal(config.apiKey, 'panel-secret');
+  assert.equal(config.baseUrl, 'https://panel-provider.test/v1');
+  assert.equal(config.model, 'panel-model');
+  assert.equal(config.temperature, 0.25);
+  assert.equal(config.maxTokens, 80);
+  assert.equal(config.maxContextMessages, 12);
+  assert.equal(config.timeoutSeconds, 8);
+  assert.equal(getConfig({ ...config, enabled: false }), null);
+});
+
 test('uses the configured compatible endpoint and public profile/history only', async () => {
   process.env.NODE_ENV = 'test';
   process.env.AI_API_KEY = 'test-only-secret';
@@ -42,11 +64,13 @@ test('uses the configured compatible endpoint and public profile/history only', 
     interests: '["music"]',
     ai_operator_notes: 'private note must never be sent',
     ai_reply_instructions: 'Be witty, warm, and ask one follow-up question.',
-  }, [{ id: 8, sender_id: 8, text: 'Hi there' }]);
+  }, [{ id: 8, sender_id: 8, text: 'Hi there' }], { temperature: 0.4, maxTokens: 96, maxContextMessages: 3, timeoutSeconds: 10 });
 
   assert.equal(reply, 'Nice to meet you!');
   assert.equal(captured.url, 'https://mock-ai.test/v1/chat/completions');
   assert.equal(captured.body.model, 'test-model');
+  assert.equal(captured.body.temperature, 0.4);
+  assert.equal(captured.body.max_tokens, 96);
   assert.equal(captured.options.headers.Authorization, 'Bearer test-only-secret');
   assert.ok(!JSON.stringify(captured.body).includes('private note must never be sent'));
   assert.equal(captured.body.messages[0].role, 'system');
@@ -60,30 +84,34 @@ test('uses the configured compatible endpoint and public profile/history only', 
   assert.equal(captured.body.messages.at(-1).role, 'user');
 });
 
-test('first AI reply uses a randomized one-to-two minute pause', () => {
+test('reply delay is immediate by default and follows configured first-contact range', () => {
   const history = [{ sender_id: 23, created_at: new Date().toISOString() }];
-  assert.equal(getAiReplyDelayMs(history, 99, () => 0), 60_000);
-  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999), 120_000);
+  assert.equal(getAiReplyDelayMs(history, 99), 0);
+  const settings = { firstDelayMinSeconds: 60, firstDelayMaxSeconds: 120 };
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0, settings), 60_000);
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999, settings), 120_000);
 });
 
-test('flowing conversations use a shorter randomized pause', () => {
+test('flowing conversations use the configured active-chat range', () => {
   const now = Date.now();
   const history = [
     { sender_id: 23, created_at: new Date(now - 2 * 60_000).toISOString() },
     { sender_id: 99, created_at: new Date(now - 60_000).toISOString() },
     { sender_id: 23, created_at: new Date(now).toISOString() },
   ];
-  assert.equal(getAiReplyDelayMs(history, 99, () => 0), 5_000);
-  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999), 30_000);
+  const settings = { activeDelayMinSeconds: 5, activeDelayMaxSeconds: 30 };
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0, settings), 5_000);
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999, settings), 30_000);
 });
 
-test('resumed conversations use a randomized pause of up to five minutes', () => {
+test('resumed conversations use the configured resumed-chat range', () => {
   const now = Date.now();
   const history = [
     { sender_id: 23, created_at: new Date(now - 40 * 60_000).toISOString() },
     { sender_id: 99, created_at: new Date(now - 39 * 60_000).toISOString() },
     { sender_id: 23, created_at: new Date(now).toISOString() },
   ];
-  assert.equal(getAiReplyDelayMs(history, 99, () => 0), 60_000);
-  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999), 300_000);
+  const settings = { resumedDelayMinSeconds: 60, resumedDelayMaxSeconds: 300 };
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0, settings), 60_000);
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999, settings), 300_000);
 });
