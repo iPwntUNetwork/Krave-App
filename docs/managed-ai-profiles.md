@@ -6,7 +6,7 @@ Active profiles appear to members whose ordinary profile filters match. Members 
 
 ## Generated replies
 
-When a member sends a text message to an active managed profile, KRAVE can generate and store a reply using a server-side OpenAI-compatible chat-completions API. The request includes the profile's public name, age, gender, city, bio and interests, plus up to 24 recent text messages in that conversation. Private operator notes, credentials, photos, and unrelated conversations are not sent. Image attachments are not sent to the model; a text caption can trigger a reply, but an image-only message does not.
+When a member sends a text message to an active managed profile, KRAVE can generate and store a reply using a server-side OpenAI-compatible chat-completions API. The request includes the profile's public name, age, gender, city, bio and interests, the admin-configured reply style/instructions, plus up to 24 recent text messages in that conversation. Reply style instructions are private to administrators and are sent to the configured provider as tone/interaction guidance; they cannot override the system safety rules. Private operator notes, credentials, photos, and unrelated conversations are not sent. Image attachments are not sent to the model; a text caption can trigger a reply, but an image-only message does not.
 
 Configure the server environment:
 
