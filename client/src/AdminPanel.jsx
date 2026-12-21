@@ -3,7 +3,7 @@ import { api } from './api';
 
 const EMPTY_AI_FORM = { name: '', age: '25', gender: 'Female', city: '', showMe: 'everyone', bio: '', interests: '', operatorNotes: '', replyInstructions: '', active: true };
 const EMPTY_AI_SETTINGS = {
-  enabled: true, providerType: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4.1-mini', apiKeyConfigured: false, providerReady: false,
+  enabled: true, providerType: 'openai-compatible', baseUrl: '', model: '', apiKeyConfigured: false, providerReady: false,
   temperature: 0.8, maxTokens: 160, maxContextMessages: 24, timeoutSeconds: 25,
   firstDelayMinSeconds: 0, firstDelayMaxSeconds: 0, activeDelayMinSeconds: 0, activeDelayMaxSeconds: 0,
   resumedDelayMinSeconds: 0, resumedDelayMaxSeconds: 0,

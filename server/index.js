@@ -21,7 +21,7 @@ const {
 } = require('@simplewebauthn/server');
 const db = require('./db');
 const storage = require('./storage');
-const { DEFAULTS: AI_REPLY_DEFAULTS, DEFAULT_BASE_URL, DEFAULT_MODEL, generateReply, getConfig: getAiReplyConfig, isValidProviderBaseUrl } = require('./ai-replies');
+const { DEFAULTS: AI_REPLY_DEFAULTS, generateReply, getConfig: getAiReplyConfig, isValidProviderBaseUrl } = require('./ai-replies');
 const { getAiReplyDelayMs, wait: waitForAiReply } = require('./ai-reply-timing');
 
 const app = express();
@@ -48,8 +48,8 @@ const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 const AI_SETTING_DEFAULTS = {
   enabled: true,
   providerType: 'openai-compatible',
-  baseUrl: process.env.AI_API_BASE_URL || DEFAULT_BASE_URL,
-  model: process.env.AI_MODEL || DEFAULT_MODEL,
+  baseUrl: '',
+  model: '',
   temperature: AI_REPLY_DEFAULTS.temperature,
   maxTokens: AI_REPLY_DEFAULTS.maxTokens,
   maxContextMessages: AI_REPLY_DEFAULTS.maxContextMessages,
@@ -74,9 +74,7 @@ async function readAiSettings() {
     else if (Object.prototype.hasOwnProperty.call(AI_REPLY_DEFAULTS, key)) settings[key] = Number(value);
     else settings[key] = value;
   }
-  settings.apiKey = Object.prototype.hasOwnProperty.call(stored, 'apiKey')
-    ? String(stored.apiKey || '')
-    : String(process.env.AI_API_KEY || '');
+  settings.apiKey = Object.prototype.hasOwnProperty.call(stored, 'apiKey') ? String(stored.apiKey || '') : '';
   return settings;
 }
 function publicAiSettings(settings) {
@@ -2105,9 +2103,11 @@ async function createAiReplyForLatest(aiUserId, memberId) {
   if (!getAiReplyConfig(aiSettings)) {
     const detail = !aiSettings.enabled
       ? 'AI replies are disabled in moderation settings.'
-      : !String(aiSettings.apiKey || '').trim()
-        ? 'Provider API key is not configured in AI settings.'
-        : 'AI provider settings are invalid; check the base URL and model.';
+      : !String(aiSettings.baseUrl || '').trim()
+        ? 'Provider URL is not set in moderation settings.'
+        : !String(aiSettings.model || '').trim()
+          ? 'Model name is not set in moderation settings.'
+          : 'AI provider settings are invalid; check the URL and provider type.';
     setAiReplyStatus('not_configured', detail, aiUserId);
     return null;
   }
