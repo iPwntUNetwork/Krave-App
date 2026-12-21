@@ -21,7 +21,7 @@ const {
 } = require('@simplewebauthn/server');
 const db = require('./db');
 const storage = require('./storage');
-const { DEFAULTS: AI_REPLY_DEFAULTS, DEFAULT_BASE_URL, DEFAULT_MODEL, generateReply, getConfig: getAiReplyConfig } = require('./ai-replies');
+const { DEFAULTS: AI_REPLY_DEFAULTS, DEFAULT_BASE_URL, DEFAULT_MODEL, generateReply, getConfig: getAiReplyConfig, isValidProviderBaseUrl } = require('./ai-replies');
 const { getAiReplyDelayMs, wait: waitForAiReply } = require('./ai-reply-timing');
 
 const app = express();
@@ -47,6 +47,7 @@ const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
 const AI_SETTING_DEFAULTS = {
   enabled: true,
+  providerType: 'openai-compatible',
   baseUrl: process.env.AI_API_BASE_URL || DEFAULT_BASE_URL,
   model: process.env.AI_MODEL || DEFAULT_MODEL,
   temperature: AI_REPLY_DEFAULTS.temperature,
@@ -1362,14 +1363,14 @@ app.put('/api/admin/ai-settings', adminAuth, writeLimiter, ah(async (req, res) =
     if (typeof body.enabled !== 'boolean') return res.status(400).json({ error: 'AI enabled must be true or false' });
     next.enabled = body.enabled;
   }
+  if (body.providerType !== undefined) {
+    if (!['openai-compatible', 'ollama'].includes(body.providerType)) return res.status(400).json({ error: 'Choose an available provider type' });
+    next.providerType = body.providerType;
+  }
   if (body.baseUrl !== undefined) {
     const baseUrl = String(body.baseUrl || '').trim();
-    try {
-      const url = new URL(baseUrl);
-      const allowed = url.protocol === 'https:' || (!IS_PROD && url.protocol === 'http:');
-      if (!allowed || url.username || url.password || url.search || url.hash) throw new Error('invalid');
-    } catch {
-      return res.status(400).json({ error: 'Provider URL must be a valid HTTPS base URL' });
+    if (!isValidProviderBaseUrl(baseUrl, next.providerType)) {
+      return res.status(400).json({ error: 'Provider URL is invalid or uses an unsupported protocol for this provider' });
     }
     next.baseUrl = baseUrl;
   }
@@ -2164,7 +2165,12 @@ function queueAiReply(aiUserId, memberId) {
   const key = `${aiUserId}:${memberId}`;
   const previous = aiReplyTails.get(key) || Promise.resolve();
   const next = previous.catch(() => {}).then(() => createAiReplyForLatest(aiUserId, memberId)).catch((error) => {
-    const detail = /^AI provider returned HTTP \d+$/.test(error.message) ? error.message : 'Provider request failed or timed out.';
+    const message = String(error?.message || '');
+    const detail = /^AI provider returned HTTP \d+/.test(message)
+      ? message.slice(0, 450)
+      : error?.name === 'AbortError'
+        ? 'Provider request timed out.'
+        : `Provider request failed${error?.cause?.code ? ` (${error.cause.code})` : ''}.`;
     setAiReplyStatus('provider_error', detail, aiUserId);
     console.warn('[ai-reply] Could not generate a reply:', detail);
     return null;

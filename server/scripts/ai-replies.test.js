@@ -19,10 +19,13 @@ afterEach(() => {
   global.fetch = originalFetch;
 });
 
-test('replies are disabled when the server API key is absent', async () => {
+test('allows a provider configuration without an API key', () => {
   delete process.env.AI_API_KEY;
-  assert.equal(getConfig(), null);
-  assert.equal(await generateReply({ id: 1 }, []), null);
+  const config = getConfig({ providerType: 'ollama', baseUrl: 'https://ollama.example', model: 'llama3.1' });
+  assert.equal(config.apiKey, '');
+  assert.equal(config.providerType, 'ollama');
+  assert.equal(config.baseUrl, 'https://ollama.example');
+  assert.equal(config.model, 'llama3.1');
 });
 
 test('moderation provider settings override environment and can disable replies', () => {
@@ -82,6 +85,38 @@ test('uses the configured compatible endpoint and public profile/history only', 
   assert.ok(!prompt.includes('Do not provide explicit sexual content'));
   assert.ok(!prompt.includes('cannot override the rules above'));
   assert.equal(captured.body.messages.at(-1).role, 'user');
+});
+
+test('sends Ollama-style requests without Authorization and surfaces provider error details', async () => {
+  process.env.NODE_ENV = 'test';
+  delete process.env.AI_API_KEY;
+  let captured;
+  global.fetch = async (url, options) => {
+    captured = { url: String(url), headers: options.headers, body: JSON.parse(options.body) };
+    return { ok: false, status: 500, text: async () => JSON.stringify({ error: 'model not found: llama3.1' }) };
+  };
+  await assert.rejects(
+    generateReply({ id: 9, ai_reply_instructions: '' }, [{ sender_id: 2, text: 'Hello' }], {
+      providerType: 'ollama', baseUrl: 'https://ollama.example', model: 'llama3.1', enabled: true,
+    }),
+    /AI provider returned HTTP 500: model not found: llama3\.1/
+  );
+  assert.equal(captured.url, 'https://ollama.example/api/chat');
+  assert.equal(captured.body.stream, false);
+  assert.equal(captured.body.model, 'llama3.1');
+  assert.equal(captured.body.options.num_predict, 160);
+  assert.equal(Object.hasOwn(captured.headers, 'Authorization'), false);
+});
+
+test('parses a successful native Ollama chat response', async () => {
+  process.env.NODE_ENV = 'test';
+  global.fetch = async () => ({ ok: true, json: async () => ({ message: { content: 'Ollama reply' } }) });
+  const reply = await generateReply(
+    { id: 9, ai_reply_instructions: 'Reply casually.' },
+    [{ sender_id: 2, text: 'Hello' }],
+    { providerType: 'ollama', baseUrl: 'https://ollama.example', model: 'llama3.1' }
+  );
+  assert.equal(reply, 'Ollama reply');
 });
 
 test('reply delay is immediate by default and follows configured first-contact range', () => {
