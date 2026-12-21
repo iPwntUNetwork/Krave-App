@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const { afterEach, test } = require('node:test');
 const { generateReply, getConfig } = require('../ai-replies');
+const { getAiReplyDelayMs } = require('../ai-reply-timing');
 
 const originalEnv = {
   AI_API_KEY: process.env.AI_API_KEY,
@@ -48,4 +49,32 @@ test('uses the configured compatible endpoint and public profile/history only', 
   assert.equal(captured.options.headers.Authorization, 'Bearer test-only-secret');
   assert.ok(!JSON.stringify(captured.body).includes('private note must never be sent'));
   assert.equal(captured.body.messages.at(-1).role, 'user');
+});
+
+test('first AI reply uses a randomized one-to-two minute pause', () => {
+  const history = [{ sender_id: 23, created_at: new Date().toISOString() }];
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0), 60_000);
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999), 120_000);
+});
+
+test('flowing conversations use a shorter randomized pause', () => {
+  const now = Date.now();
+  const history = [
+    { sender_id: 23, created_at: new Date(now - 2 * 60_000).toISOString() },
+    { sender_id: 99, created_at: new Date(now - 60_000).toISOString() },
+    { sender_id: 23, created_at: new Date(now).toISOString() },
+  ];
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0), 5_000);
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999), 30_000);
+});
+
+test('resumed conversations use a randomized pause of up to five minutes', () => {
+  const now = Date.now();
+  const history = [
+    { sender_id: 23, created_at: new Date(now - 40 * 60_000).toISOString() },
+    { sender_id: 99, created_at: new Date(now - 39 * 60_000).toISOString() },
+    { sender_id: 23, created_at: new Date(now).toISOString() },
+  ];
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0), 60_000);
+  assert.equal(getAiReplyDelayMs(history, 99, () => 0.999999999), 300_000);
 });
