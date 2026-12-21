@@ -21,7 +21,7 @@ const {
 } = require('@simplewebauthn/server');
 const db = require('./db');
 const storage = require('./storage');
-const { generateReply, getConfig: getAiReplyConfig } = require('./ai-replies');
+const { DEFAULTS: AI_REPLY_DEFAULTS, DEFAULT_BASE_URL, DEFAULT_MODEL, generateReply, getConfig: getAiReplyConfig } = require('./ai-replies');
 const { getAiReplyDelayMs, wait: waitForAiReply } = require('./ai-reply-timing');
 
 const app = express();
@@ -45,6 +45,48 @@ const BCRYPT_ROUNDS = 12;
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+const AI_SETTING_DEFAULTS = {
+  enabled: true,
+  baseUrl: process.env.AI_API_BASE_URL || DEFAULT_BASE_URL,
+  model: process.env.AI_MODEL || DEFAULT_MODEL,
+  temperature: AI_REPLY_DEFAULTS.temperature,
+  maxTokens: AI_REPLY_DEFAULTS.maxTokens,
+  maxContextMessages: AI_REPLY_DEFAULTS.maxContextMessages,
+  timeoutSeconds: AI_REPLY_DEFAULTS.timeoutSeconds,
+  firstDelayMinSeconds: AI_REPLY_DEFAULTS.firstDelayMinSeconds,
+  firstDelayMaxSeconds: AI_REPLY_DEFAULTS.firstDelayMaxSeconds,
+  activeDelayMinSeconds: AI_REPLY_DEFAULTS.activeDelayMinSeconds,
+  activeDelayMaxSeconds: AI_REPLY_DEFAULTS.activeDelayMaxSeconds,
+  resumedDelayMinSeconds: AI_REPLY_DEFAULTS.resumedDelayMinSeconds,
+  resumedDelayMaxSeconds: AI_REPLY_DEFAULTS.resumedDelayMaxSeconds,
+};
+let latestAiReplyStatus = { state: 'idle', detail: 'No AI reply attempt recorded yet.', updatedAt: null };
+function setAiReplyStatus(state, detail, profileId = null) {
+  latestAiReplyStatus = { state, detail, profileId, updatedAt: new Date().toISOString() };
+}
+async function readAiSettings() {
+  const rows = await db.all('SELECT setting_key, setting_value FROM ai_settings');
+  const stored = Object.fromEntries(rows.map((row) => [row.setting_key, row.setting_value]));
+  const settings = { ...AI_SETTING_DEFAULTS };
+  for (const [key, value] of Object.entries(stored)) {
+    if (key === 'enabled') settings[key] = value === 'true';
+    else if (Object.prototype.hasOwnProperty.call(AI_REPLY_DEFAULTS, key)) settings[key] = Number(value);
+    else settings[key] = value;
+  }
+  settings.apiKey = Object.prototype.hasOwnProperty.call(stored, 'apiKey')
+    ? String(stored.apiKey || '')
+    : String(process.env.AI_API_KEY || '');
+  return settings;
+}
+function publicAiSettings(settings) {
+  const { apiKey, ...visible } = settings;
+  return {
+    ...visible,
+    apiKeyConfigured: Boolean(String(apiKey || '').trim()),
+    providerReady: Boolean(getAiReplyConfig(settings)),
+    runtimeStatus: latestAiReplyStatus,
+  };
+}
 const LIVEKIT_URL = String(process.env.LIVEKIT_URL || '').trim();
 const LIVEKIT_API_KEY = String(process.env.LIVEKIT_API_KEY || '').trim();
 const LIVEKIT_API_SECRET = String(process.env.LIVEKIT_API_SECRET || '').trim();
@@ -1306,6 +1348,79 @@ function serializeAiAgent(user) {
   };
 }
 
+app.get('/api/admin/ai-settings', adminAuth, ah(async (req, res) => {
+  const settings = await readAiSettings();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(publicAiSettings(settings));
+}));
+
+app.put('/api/admin/ai-settings', adminAuth, writeLimiter, ah(async (req, res) => {
+  const body = req.body || {};
+  const current = await readAiSettings();
+  const next = { ...current };
+  if (body.enabled !== undefined) {
+    if (typeof body.enabled !== 'boolean') return res.status(400).json({ error: 'AI enabled must be true or false' });
+    next.enabled = body.enabled;
+  }
+  if (body.baseUrl !== undefined) {
+    const baseUrl = String(body.baseUrl || '').trim();
+    try {
+      const url = new URL(baseUrl);
+      const allowed = url.protocol === 'https:' || (!IS_PROD && url.protocol === 'http:');
+      if (!allowed || url.username || url.password || url.search || url.hash) throw new Error('invalid');
+    } catch {
+      return res.status(400).json({ error: 'Provider URL must be a valid HTTPS base URL' });
+    }
+    next.baseUrl = baseUrl;
+  }
+  if (body.model !== undefined) {
+    next.model = String(body.model || '').trim().slice(0, 120);
+    if (!next.model) return res.status(400).json({ error: 'Model name is required' });
+  }
+  const numericLimits = {
+    temperature: [0, 2, false],
+    maxTokens: [1, 8192, true],
+    maxContextMessages: [1, 50, true],
+    timeoutSeconds: [1, 180, true],
+    firstDelayMinSeconds: [0, 3600, true],
+    firstDelayMaxSeconds: [0, 3600, true],
+    activeDelayMinSeconds: [0, 3600, true],
+    activeDelayMaxSeconds: [0, 3600, true],
+    resumedDelayMinSeconds: [0, 3600, true],
+    resumedDelayMaxSeconds: [0, 3600, true],
+  };
+  for (const [key, [min, max, integer]] of Object.entries(numericLimits)) {
+    if (body[key] === undefined) continue;
+    const value = Number(body[key]);
+    if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+      return res.status(400).json({ error: `${key} must be ${integer ? 'an integer' : 'a number'} from ${min} to ${max}` });
+    }
+    next[key] = value;
+  }
+  for (const prefix of ['first', 'active', 'resumed']) {
+    if (next[`${prefix}DelayMinSeconds`] > next[`${prefix}DelayMaxSeconds`]) {
+      return res.status(400).json({ error: `${prefix} reply delay minimum cannot exceed its maximum` });
+    }
+  }
+  const shouldWriteApiKey = body.clearApiKey === true || Boolean(String(body.apiKey || '').trim());
+  if (body.apiKey !== undefined && String(body.apiKey).trim()) {
+    const apiKey = String(body.apiKey).trim();
+    if (apiKey.length > 4096) return res.status(400).json({ error: 'Provider key is too long' });
+    next.apiKey = apiKey;
+  } else if (body.clearApiKey === true) {
+    next.apiKey = '';
+  }
+  const entries = Object.entries(next).filter(([key]) => key !== 'apiKey' || shouldWriteApiKey);
+  for (const [key, value] of entries) {
+    await db.run(
+      'INSERT INTO ai_settings (setting_key, setting_value) VALUES (?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value',
+      [key, String(value)]
+    );
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(publicAiSettings(await readAiSettings()));
+}));
+
 app.get('/api/admin/ai-agents', adminAuth, ah(async (req, res) => {
   const rows = await db.all(
     `SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at
@@ -1982,10 +2097,19 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
 const aiReplyTails = new Map();
 
 async function createAiReplyForLatest(aiUserId, memberId) {
-  if (!getAiReplyConfig()) return null;
   const aiProfile = await db.get('SELECT id, name, age, gender, city, bio, interests, ai_reply_instructions, is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
   if (!aiProfile || !aiProfile.is_ai || aiProfile.is_hidden_from_discover) return null;
   if ((await blockedIds(memberId)).has(aiUserId)) return null;
+  const aiSettings = await readAiSettings();
+  if (!getAiReplyConfig(aiSettings)) {
+    const detail = !aiSettings.enabled
+      ? 'AI replies are disabled in moderation settings.'
+      : !String(aiSettings.apiKey || '').trim()
+        ? 'Provider API key is not configured in AI settings.'
+        : 'AI provider settings are invalid; check the base URL and model.';
+    setAiReplyStatus('not_configured', detail, aiUserId);
+    return null;
+  }
 
   const historyQuery = `SELECT * FROM (
        SELECT id, sender_id, receiver_id, text, created_at
@@ -1998,7 +2122,10 @@ async function createAiReplyForLatest(aiUserId, memberId) {
   const initialLatest = initialHistory[initialHistory.length - 1];
   if (!initialLatest || Number(initialLatest.sender_id) !== Number(memberId) || !String(initialLatest.text || '').trim()) return null;
 
-  await waitForAiReply(getAiReplyDelayMs(initialHistory, aiUserId));
+  const replyDelayMs = getAiReplyDelayMs(initialHistory, aiUserId, Math.random, aiSettings);
+  if (replyDelayMs > 0) setAiReplyStatus('waiting', `Waiting ${Math.ceil(replyDelayMs / 1000)} seconds before sending the request.`, aiUserId);
+  else setAiReplyStatus('requesting', 'Sending request to the configured provider.', aiUserId);
+  await waitForAiReply(replyDelayMs);
 
   const currentProfileBeforeReply = await db.get('SELECT is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
   if (!currentProfileBeforeReply?.is_ai || currentProfileBeforeReply.is_hidden_from_discover || (await blockedIds(memberId)).has(aiUserId)) return null;
@@ -2006,8 +2133,12 @@ async function createAiReplyForLatest(aiUserId, memberId) {
   const latest = history[history.length - 1];
   if (!latest || Number(latest.sender_id) !== Number(memberId) || !String(latest.text || '').trim()) return null;
 
-  const replyText = await generateReply(aiProfile, history);
-  if (!replyText) return null;
+  setAiReplyStatus('requesting', 'Waiting for a response from the configured provider.', aiUserId);
+  const replyText = await generateReply(aiProfile, history, aiSettings);
+  if (!replyText) {
+    setAiReplyStatus('empty_response', 'The provider returned an empty reply.', aiUserId);
+    return null;
+  }
 
   // Do not post a stale model response if the member has sent another message
   // while the provider was generating; the queued follow-up will use the newer context.
@@ -2025,6 +2156,7 @@ async function createAiReplyForLatest(aiUserId, memberId) {
   const stored = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
   const payload = { ...publicMessage(stored), created_at: isoTime(stored.created_at), conversationWith: aiUserId };
   io.to(`user:${memberId}`).emit('message:new', payload);
+  setAiReplyStatus('replied', 'Reply generated and delivered.', aiUserId);
   return payload;
 }
 
@@ -2032,7 +2164,8 @@ function queueAiReply(aiUserId, memberId) {
   const key = `${aiUserId}:${memberId}`;
   const previous = aiReplyTails.get(key) || Promise.resolve();
   const next = previous.catch(() => {}).then(() => createAiReplyForLatest(aiUserId, memberId)).catch((error) => {
-    const detail = /^AI provider returned HTTP \d+$/.test(error.message) ? error.message : 'provider request failed';
+    const detail = /^AI provider returned HTTP \d+$/.test(error.message) ? error.message : 'Provider request failed or timed out.';
+    setAiReplyStatus('provider_error', detail, aiUserId);
     console.warn('[ai-reply] Could not generate a reply:', detail);
     return null;
   });

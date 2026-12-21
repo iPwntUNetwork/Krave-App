@@ -140,6 +140,8 @@ export const api = {
   adminResolveReport: (id) => req(`/admin/reports/${id}/resolve`, { method: 'POST' }),
   adminUsers: (query) => req(`/admin/users?q=${encodeURIComponent(query)}`),
   adminAllUsers: (page = 1, limit = 50) => req(`/admin/users/all?page=${page}&limit=${limit}`),
+  adminAiSettings: () => req('/admin/ai-settings'),
+  updateAdminAiSettings: (body) => req('/admin/ai-settings', { method: 'PUT', body: JSON.stringify(body) }),
   adminAiAgents: () => req('/admin/ai-agents'),
   adminCreateAiAgent: (body) => req('/admin/ai-agents', { method: 'POST', body: JSON.stringify(body) }),
   adminUpdateAiAgent: (id, body) => req(`/admin/ai-agents/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),

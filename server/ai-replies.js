@@ -1,17 +1,46 @@
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 const DEFAULT_MODEL = 'gpt-4.1-mini';
-const MAX_CONTEXT_MESSAGES = 24;
+const DEFAULTS = {
+  enabled: true,
+  temperature: 0.8,
+  maxTokens: 160,
+  maxContextMessages: 24,
+  timeoutSeconds: 25,
+  firstDelayMinSeconds: 0,
+  firstDelayMaxSeconds: 0,
+  activeDelayMinSeconds: 0,
+  activeDelayMaxSeconds: 0,
+  resumedDelayMinSeconds: 0,
+  resumedDelayMaxSeconds: 0,
+};
 
-function getConfig() {
-  const apiKey = String(process.env.AI_API_KEY || '').trim();
-  const model = String(process.env.AI_MODEL || DEFAULT_MODEL).trim();
-  const baseUrl = String(process.env.AI_API_BASE_URL || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
-  if (!apiKey || !model) return null;
+function setting(settings, key, fallback) {
+  return settings && Object.prototype.hasOwnProperty.call(settings, key) ? settings[key] : fallback;
+}
+
+function getConfig(settings = {}) {
+  const apiKey = String(setting(settings, 'apiKey', process.env.AI_API_KEY || '') || '').trim();
+  const model = String(setting(settings, 'model', process.env.AI_MODEL || DEFAULT_MODEL) || '').trim();
+  const baseUrl = String(setting(settings, 'baseUrl', process.env.AI_API_BASE_URL || DEFAULT_BASE_URL) || '').trim().replace(/\/+$/, '');
+  const enabled = setting(settings, 'enabled', DEFAULTS.enabled);
+  if (enabled === false || enabled === 'false' || enabled === 0 || !apiKey || !model) return null;
   try {
     const url = new URL(baseUrl);
     if (!['https:', ...(process.env.NODE_ENV === 'production' ? [] : ['http:'])].includes(url.protocol)) return null;
     if (url.username || url.password || url.search || url.hash) return null;
-    return { apiKey, model, baseUrl };
+    const numberSetting = (key) => {
+      const value = Number(setting(settings, key, DEFAULTS[key]));
+      return Number.isFinite(value) ? value : DEFAULTS[key];
+    };
+    return {
+      apiKey,
+      model,
+      baseUrl,
+      temperature: numberSetting('temperature'),
+      maxTokens: Math.round(numberSetting('maxTokens')),
+      maxContextMessages: Math.round(numberSetting('maxContextMessages')),
+      timeoutSeconds: numberSetting('timeoutSeconds'),
+    };
   } catch {
     return null;
   }
@@ -33,11 +62,11 @@ function profileSummary(profile) {
   };
 }
 
-async function generateReply(profile, history) {
-  const config = getConfig();
+async function generateReply(profile, history, settings = {}) {
+  const config = getConfig(settings);
   if (!config) return null;
 
-  const recent = Array.isArray(history) ? history.slice(-MAX_CONTEXT_MESSAGES) : [];
+  const recent = Array.isArray(history) ? history.slice(-config.maxContextMessages) : [];
   const replyInstructions = String(profile.ai_reply_instructions || '').trim().slice(0, 2000);
   const recentMessages = recent.map((message) => ({
     role: Number(message.sender_id) === Number(profile.id) ? 'assistant' : 'user',
@@ -51,7 +80,7 @@ async function generateReply(profile, history) {
   // fields are appended as context, not as additional directions.
   const profileContext = JSON.stringify(profileSummary(profile));
   const systemContent = replyInstructions
-    ? `${replyInstructions}\n\nProfile context: ${profileContext}`
+    ? [replyInstructions, '', `Profile context: ${profileContext}`].join(String.fromCharCode(10))
     : profileContext;
   const messages = [
     { role: 'system', content: systemContent },
@@ -59,7 +88,7 @@ async function generateReply(profile, history) {
   ];
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 25_000);
+  const timeout = setTimeout(() => controller.abort(), config.timeoutSeconds * 1000);
   try {
     const response = await fetch(`${config.baseUrl}/chat/completions`, {
       method: 'POST',
@@ -70,8 +99,8 @@ async function generateReply(profile, history) {
       body: JSON.stringify({
         model: config.model,
         messages,
-        temperature: 0.8,
-        max_tokens: 160,
+        temperature: config.temperature,
+        max_tokens: config.maxTokens,
       }),
       signal: controller.signal,
     });
@@ -85,4 +114,4 @@ async function generateReply(profile, history) {
   }
 }
 
-module.exports = { generateReply, getConfig };
+module.exports = { DEFAULTS, DEFAULT_BASE_URL, DEFAULT_MODEL, generateReply, getConfig };

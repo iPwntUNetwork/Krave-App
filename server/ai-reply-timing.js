@@ -1,5 +1,4 @@
 const SECOND = 1000;
-const MINUTE = 60 * SECOND;
 
 function timestampMs(value) {
   if (value instanceof Date) return value.getTime();
@@ -14,19 +13,28 @@ function timestampMs(value) {
 }
 
 function randomBetween(min, max, random) {
+  const low = Math.max(0, Number(min) || 0);
+  const high = Math.max(low, Number(max) || 0);
   const value = Number(random());
   const bounded = Number.isFinite(value) ? Math.max(0, Math.min(0.999999999, value)) : 0.5;
-  return min + Math.floor(bounded * (max - min + 1));
+  return Math.round((low + Math.floor(bounded * (high - low + 1))) * SECOND);
 }
 
-function getAiReplyDelayMs(history, aiUserId, random = Math.random) {
+function delayRange(settings, prefix) {
+  const min = Number(settings?.[`${prefix}DelayMinSeconds`] ?? 0);
+  const max = Number(settings?.[`${prefix}DelayMaxSeconds`] ?? min);
+  return [Number.isFinite(min) ? min : 0, Number.isFinite(max) ? max : min];
+}
+
+function getAiReplyDelayMs(history, aiUserId, random = Math.random, settings = {}) {
   const messages = Array.isArray(history) ? history : [];
   const latest = messages[messages.length - 1];
   const hasAiReply = messages.some((message) => Number(message.sender_id) === Number(aiUserId));
 
-  // First contact: a natural one-to-two-minute pause before the AI profile's
-  // first reply. Returning conversations get a wider one-to-five-minute range.
-  if (!hasAiReply) return randomBetween(60 * SECOND, 120 * SECOND, random);
+  if (!hasAiReply) {
+    const [min, max] = delayRange(settings, 'first');
+    return randomBetween(min, max, random);
+  }
 
   const previous = messages[messages.length - 2];
   const beforePrevious = messages[messages.length - 3];
@@ -39,19 +47,16 @@ function getAiReplyDelayMs(history, aiUserId, random = Math.random) {
     && Number.isFinite(previousAt)
     && Number.isFinite(beforePreviousAt)
     && latestAt >= previousAt
-    && latestAt - previousAt <= 3 * MINUTE
+    && latestAt - previousAt <= 3 * 60 * SECOND
     && previousAt >= beforePreviousAt
-    && previousAt - beforePreviousAt <= 10 * MINUTE;
+    && previousAt - beforePreviousAt <= 10 * 60 * SECOND;
 
-  // When people are actively going back and forth, use a short but still
-  // variable pause. After a longer break, use a less immediate one-to-five min.
-  return isFlowing
-    ? randomBetween(5 * SECOND, 30 * SECOND, random)
-    : randomBetween(60 * SECOND, 5 * MINUTE, random);
+  const [min, max] = delayRange(settings, isFlowing ? 'active' : 'resumed');
+  return randomBetween(min, max, random);
 }
 
 function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
 module.exports = { getAiReplyDelayMs, wait };

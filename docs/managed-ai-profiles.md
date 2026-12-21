@@ -6,12 +6,8 @@ Active profiles appear to members whose ordinary profile filters match. Members 
 
 ## Generated replies
 
-When a member sends a text message to an active managed profile, KRAVE can generate and store a reply using a server-side OpenAI-compatible chat-completions API. The request includes the profile's public name, age, gender, city, bio and interests, the admin-configured reply style/instructions, plus up to 24 recent text messages in that conversation. Reply style instructions are private to administrators and are sent to the configured provider as written. Private operator notes, credentials, photos, and unrelated conversations are not sent. Image attachments are not sent to the model; a text caption can trigger a reply, but an image-only message does not.
+When a member sends a text message to an active managed profile, KRAVE can generate and store a reply using a server-side OpenAI-compatible chat-completions API. The request includes the profile's public name, age, gender, city, bio and interests, the admin-configured reply style/instructions, plus the configured number of recent text messages in that conversation. Reply style instructions are private to administrators and are sent to the configured provider as written. Private operator notes, credentials, photos, and unrelated conversations are not sent. Image attachments are not sent to the model; a text caption can trigger a reply, but an image-only message does not.
 
-Configure the server environment:
+All AI provider and request settings are visible/editable in **Profile → Moderation console → AI agents → AI settings**: enablement, provider URL and model, API key, temperature, output token limit, conversation-history length, request timeout, and first/active/resumed reply delays. The API key is write-only in the panel and is never returned to the browser. The default reply delay is zero. A live status there shows the latest attempt and provider error. `AI_API_KEY`, `AI_MODEL`, and `AI_API_BASE_URL` in the server environment are initial/fallback values until a corresponding setting is saved in the panel.
 
-- `AI_API_KEY` — API key for your chosen OpenAI-compatible provider (keep this secret on the server/VPS).
-- `AI_MODEL` — model ID enabled for that key. Defaults to `gpt-4.1-mini`.
-- `AI_API_BASE_URL` — API base URL; defaults to `https://api.openai.com/v1`. For compatible providers, set their HTTPS base URL.
-
-Without a valid `AI_API_KEY`, replies stay disabled. Do not put the key in the client, admin profile fields, repository, or chat. User messages and the listed public profile fields are sent to the configured provider to produce replies; review that provider's privacy and retention terms.
+User messages and the listed public profile fields are sent to the configured provider to produce replies; review that provider's privacy and retention terms.

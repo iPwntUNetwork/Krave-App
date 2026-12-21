@@ -224,6 +224,10 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
 );
 `);
 
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL
+  )`);
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!cols.includes('email_verified_at')) db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
   if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
@@ -542,6 +546,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_operator_notes TEXT DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_reply_instructions TEXT DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;
+CREATE TABLE IF NOT EXISTS ai_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value TEXT NOT NULL
+);
 `);
     },
   };
