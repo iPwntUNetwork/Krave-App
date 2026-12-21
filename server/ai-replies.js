@@ -45,12 +45,18 @@ async function generateReply(profile, history) {
   })).filter((message) => message.content);
   if (!recentMessages.length) return null;
 
-  const messages = [];
-  if (replyInstructions) messages.push({ role: 'system', content: replyInstructions });
-  // Profile fields are context supplied from the admin-managed profile, not
-  // additional hard-coded behavior instructions.
-  messages.push({ role: 'system', content: JSON.stringify(profileSummary(profile)) });
-  messages.push(...recentMessages);
+  // Keep a single system message for compatibility with OpenAI-compatible
+  // providers that reject or mishandle consecutive system messages. The only
+  // behavior instructions are the exact text configured in moderation; profile
+  // fields are appended as context, not as additional directions.
+  const profileContext = JSON.stringify(profileSummary(profile));
+  const systemContent = replyInstructions
+    ? `${replyInstructions}\n\nProfile context: ${profileContext}`
+    : profileContext;
+  const messages = [
+    { role: 'system', content: systemContent },
+    ...recentMessages,
+  ];
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 25_000);
