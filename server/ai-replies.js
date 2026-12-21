@@ -1,5 +1,5 @@
-const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
-const DEFAULT_MODEL = 'gpt-4.1-mini';
+const DEFAULT_BASE_URL = 'https://ollama.gsi.srv.br/v1';
+const DEFAULT_MODEL = 'huihui_ai/gemma-4-abliterated:12b';
 const DEFAULTS = {
   enabled: true,
   temperature: 0.8,
