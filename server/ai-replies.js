@@ -1,5 +1,3 @@
-const DEFAULT_BASE_URL = 'https://ollama.gsi.srv.br/v1';
-const DEFAULT_MODEL = 'huihui_ai/gemma-4-abliterated:12b';
 const DEFAULTS = {
   enabled: true,
   temperature: 0.8,
@@ -40,9 +38,9 @@ function isValidProviderBaseUrl(value, providerType = 'openai-compatible') {
 }
 
 function getConfig(settings = {}) {
-  const apiKey = String(setting(settings, 'apiKey', process.env.AI_API_KEY || '') || '').trim();
-  const model = String(setting(settings, 'model', process.env.AI_MODEL || DEFAULT_MODEL) || '').trim();
-  const baseUrl = String(setting(settings, 'baseUrl', process.env.AI_API_BASE_URL || DEFAULT_BASE_URL) || '').trim().replace(/\/+$/, '');
+  const apiKey = String(setting(settings, 'apiKey', '') || '').trim();
+  const model = String(setting(settings, 'model', '') || '').trim();
+  const baseUrl = String(setting(settings, 'baseUrl', '') || '').trim().replace(/\/+$/, '');
   const enabled = setting(settings, 'enabled', DEFAULTS.enabled);
   const providerType = String(setting(settings, 'providerType', 'openai-compatible'));
   if (enabled === false || enabled === 'false' || enabled === 0 || !model || !['openai-compatible', 'ollama'].includes(providerType)) return null;
@@ -160,4 +158,4 @@ async function generateReply(profile, history, settings = {}) {
   }
 }
 
-module.exports = { DEFAULTS, DEFAULT_BASE_URL, DEFAULT_MODEL, generateReply, getConfig, isValidProviderBaseUrl };
+module.exports = { DEFAULTS, generateReply, getConfig, isValidProviderBaseUrl };

@@ -28,9 +28,11 @@ test('allows a provider configuration without an API key', () => {
   assert.equal(config.model, 'llama3.1');
 });
 
-test('moderation provider settings override environment and can disable replies', () => {
-  process.env.AI_API_KEY = 'environment-secret';
-  process.env.AI_MODEL = 'environment-model';
+test('provider URL, model and credentials only come from moderation settings', () => {
+  process.env.AI_API_KEY = 'ignored-environment-key';
+  process.env.AI_MODEL = 'ignored-environment-model';
+  process.env.AI_API_BASE_URL = 'https://ignored.example/v1';
+  assert.equal(getConfig(), null);
   const config = getConfig({
     apiKey: 'panel-secret',
     baseUrl: 'https://panel-provider.test/v1',
@@ -52,9 +54,6 @@ test('moderation provider settings override environment and can disable replies'
 
 test('uses the configured compatible endpoint and public profile/history only', async () => {
   process.env.NODE_ENV = 'test';
-  process.env.AI_API_KEY = 'test-only-secret';
-  process.env.AI_MODEL = 'test-model';
-  process.env.AI_API_BASE_URL = 'https://mock-ai.test/v1';
   let captured;
   global.fetch = async (url, options) => {
     captured = { url: String(url), options, body: JSON.parse(options.body) };
@@ -67,7 +66,10 @@ test('uses the configured compatible endpoint and public profile/history only', 
     interests: '["music"]',
     ai_operator_notes: 'private note must never be sent',
     ai_reply_instructions: 'Be witty, warm, and ask one follow-up question.',
-  }, [{ id: 8, sender_id: 8, text: 'Hi there' }], { temperature: 0.4, maxTokens: 96, maxContextMessages: 3, timeoutSeconds: 10 });
+  }, [{ id: 8, sender_id: 8, text: 'Hi there' }], {
+    apiKey: 'test-only-secret', baseUrl: 'https://mock-ai.test/v1', model: 'test-model',
+    temperature: 0.4, maxTokens: 96, maxContextMessages: 3, timeoutSeconds: 10,
+  });
 
   assert.equal(reply, 'Nice to meet you!');
   assert.equal(captured.url, 'https://mock-ai.test/v1/chat/completions');
