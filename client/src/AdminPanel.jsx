@@ -136,7 +136,7 @@ export default function AdminPanel({ onClose }) {
         'firstDelayMinSeconds', 'firstDelayMaxSeconds', 'activeDelayMinSeconds', 'activeDelayMaxSeconds',
         'resumedDelayMinSeconds', 'resumedDelayMaxSeconds',
       ];
-      const payload = { ...aiSettings, apiKey: aiApiKey, clearApiKey };
+      const payload = { ...aiSettings, apiKey: aiApiKey, clearApiKey: clearAiApiKey };
       for (const key of numericFields) payload[key] = Number(aiSettings[key]);
       const saved = await api.updateAdminAiSettings(payload);
       setAiSettings(saved);
