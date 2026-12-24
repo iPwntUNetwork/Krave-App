@@ -156,13 +156,35 @@ function assert(condition, message) {
   const strangerImage = await request(imageMessage.data.image_url, moderatorToken);
   assert(strangerImage.status === 404, 'A non-participant could access a chat image');
 
+  const deleteMessage = await request(`/api/messages/${targetId}/${imageMessage.data.id}`, viewerToken, { method: 'DELETE' });
+  assert(deleteMessage.status === 200, 'Member could not remove a message from their own inbox');
+  const viewerAfterMessageDelete = await request(`/api/messages/${targetId}`, viewerToken);
+  assert(viewerAfterMessageDelete.status === 200 && !viewerAfterMessageDelete.data.messages.some((message) => message.id === imageMessage.data.id), 'Deleted message remained visible to the deleting member');
+  const targetAfterMessageDelete = await request(`/api/messages/${viewerId}`, targetToken);
+  assert(targetAfterMessageDelete.status === 200 && targetAfterMessageDelete.data.messages.some((message) => message.id === imageMessage.data.id), 'Deleting a message also removed the other participant’s copy');
+  const deletedImageForViewer = await request(imageMessage.data.image_url, viewerToken);
+  assert(deletedImageForViewer.status === 404, 'A deleted image message remained accessible to the deleting member');
+  const deletedImageForRecipient = await request(imageMessage.data.image_url, targetToken);
+  assert(deletedImageForRecipient.status === 200, 'Deleting an image message hid the other participant’s image copy');
+
+  const clearConversation = await request(`/api/conversations/${targetId}`, viewerToken, { method: 'DELETE' });
+  assert(clearConversation.status === 200, 'Member could not clear a conversation from their inbox');
+  const viewerAfterClear = await request(`/api/messages/${targetId}`, viewerToken);
+  assert(viewerAfterClear.status === 200 && viewerAfterClear.data.messages.length === 0, 'Cleared conversation history remained visible to the deleting member');
+  const targetAfterClear = await request(`/api/messages/${viewerId}`, targetToken);
+  assert(targetAfterClear.status === 200 && targetAfterClear.data.messages.length > 0, 'Clearing a conversation also removed the other participant’s history');
+  const afterClearMessage = await request(`/api/messages/${targetId}`, viewerToken, { method: 'POST', body: JSON.stringify({ text: 'A new message after clearing the conversation' }) });
+  assert(afterClearMessage.status === 200, 'Could not send a new message after clearing the conversation');
+  const viewerAfterNewMessage = await request(`/api/messages/${targetId}`, viewerToken);
+  assert(viewerAfterNewMessage.status === 200 && viewerAfterNewMessage.data.messages.length === 1 && viewerAfterNewMessage.data.messages[0].text === 'A new message after clearing the conversation', 'New conversation activity did not reappear cleanly in the inbox');
+
   const deleteResult = await request('/api/me', targetToken, { method: 'DELETE' });
   assert(deleteResult.status === 200 && deleteResult.data.ok, 'Self-service account deletion endpoint failed');
   targetId = null;
   assert(!await db.get('SELECT id FROM users WHERE id = ?', [target.lastInsertRowid]), 'Deleted account remains in the database');
   const remainingMessages = await db.get('SELECT COUNT(*) AS c FROM messages WHERE sender_id = ? OR receiver_id = ?', [viewerId, viewerId]);
   assert(Number(remainingMessages.c) === 0, 'Account deletion did not remove associated conversations');
-  console.log('visibility=discover-search-hide-unhide-ok nearby=ok unmatched_messages=3-per-24h match-unlimited=ok account_deletion=cascade-ok');
+  console.log('visibility=discover-search-hide-unhide-ok nearby=ok unmatched_messages=3-per-24h match-unlimited=ok message-delete=inbox-only conversation-clear=inbox-only account_deletion=cascade-ok');
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

@@ -12,6 +12,7 @@ RUN npm run build
 # ---------- stage 2: app + PostgreSQL ----------
 FROM node:20-bookworm-slim
 ENV NODE_ENV=production \
+    TZ=Australia/Melbourne \
     PORT=3000 \
     DATA_DIR=/data \
     PGDATA=/data/postgres \

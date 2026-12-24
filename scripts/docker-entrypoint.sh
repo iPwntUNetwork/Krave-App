@@ -44,7 +44,7 @@ export PGDATA PGPORT
 runuser -u postgres -- "$PG_BIN/pg_ctl" \
   --pgdata="$PGDATA" \
   --log="$PGDATA/server.log" \
-  --options="-h 127.0.0.1 -p $PGPORT" \
+  --options="-h 127.0.0.1 -p $PGPORT -c timezone=Australia/Melbourne" \
   --wait start
 
 # initdb only creates the template databases; create the app database.

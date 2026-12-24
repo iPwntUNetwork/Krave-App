@@ -4,6 +4,12 @@ Location-based social app — profiles, photo galleries, nearby discovery, match
 
 **Stack:** React 18 + Vite · Node.js + Express + Socket.io · **PostgreSQL bundled in the production Docker image** (SQLite only for local dev) · JWT + bcrypt · Docker
 
+## Source availability and license
+
+KRAVE's source is available for public inspection so people can review the application code and our approach to handling information. It is **not open source**: the custom [Source Review License](LICENSE) permits private review only and prohibits reuse, modification, redistribution, and production or competing use without written permission. Third-party components remain under their own licenses.
+
+Publishing source code is not itself a security or privacy certification, and this repository does not contain member data or production credentials. See the [Privacy Policy](https://kraveapp.date/privacy) for KRAVE's stated data practices.
+
 ---
 
 ## 🚀 Public deployment — self-hosted VPS + your domain
@@ -36,7 +42,7 @@ KRAVE is configured for a Linux VPS. Cloudflare provides DNS/edge delivery and R
    docker compose logs --tail=100 caddy app
    ```
 
-The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. The public R2 bucket stores profile photos; the separate private R2 bucket stores match-only photos and chat attachments and must remain non-public. Back up PostgreSQL and both R2 buckets appropriately; a Docker volume alone is not a backup.
+The Compose named volume `krave_data` holds the PostgreSQL cluster and any legacy local uploads. The app and PostgreSQL server use the `Australia/Melbourne` timezone; timestamps remain stored as instants and are formatted for users in Melbourne time where needed. The public R2 bucket stores profile photos; the separate private R2 bucket stores match-only photos and chat attachments and must remain non-public. Back up PostgreSQL and both R2 buckets appropriately; a Docker volume alone is not a backup.
 
 ### Operations
 
@@ -121,7 +127,7 @@ KRAVE Live uses a managed LiveKit service for real-time camera/microphone delive
 
 ### Moderation console
 
-Set `ADMIN_EMAILS=admin1@example.com,admin2@example.com` in the VPS `.env`. Each admin must sign in with a matching KRAVE account; the Profile page then shows **Moderation console**. It contains open/reviewed reports, member search, name/bio editing to remove explicit or abusive wording, photo review/removal, temporary or permanent suspension, active live-session review/termination, and the support/privacy inbox. Temporary suspensions expire automatically; lifting a suspension revokes sessions and the member must sign in again. Monitor the support inbox manually because requests do not send email notifications.
+Set `ADMIN_EMAILS=admin1@example.com,admin2@example.com` in the VPS `.env`. Each admin must sign in with a matching KRAVE account; the Profile page then shows **Moderation console**. It contains open/reviewed reports, a paginated account directory plus member search, selected-user details and presence, deletion-only name/bio moderation (removed text is replaced with `[content removed]`), selected photo review/removal, temporary or permanent suspension, AI profile-account setup (active profiles can generate replies when an OpenAI-compatible provider is configured; automated swipes are disabled), active live-session review/termination, and the support/privacy inbox. Personal addresses, passwords, and IP addresses are not exposed in the account detail view or account directory API. See `docs/managed-ai-profiles.md` for AI reply setup and data handling. Temporary suspensions expire automatically; lifting a suspension revokes sessions and the member must sign in again. Monitor the support inbox manually because requests do not send email notifications.
 
 **Production requires PostgreSQL.** In the Docker image, the entrypoint starts the bundled PostgreSQL server and sets `DATABASE_URL` internally. To use an external PostgreSQL instead, set `DATABASE_URL` explicitly. The server refuses to start in `NODE_ENV=production` without a URL, rather than silently creating a local SQLite database. SQLite remains available only for local development when `NODE_ENV` is not `production` and `DATABASE_URL` is unset.
 
@@ -150,7 +156,8 @@ There is currently no committed Playwright/browser suite. Signup, matching/chat,
 - **Search** — browse: text search (name, bio, suburb, interests), interest chips with shared-interest highlighting, distance/age/online filters, nearest/active/newest sorting, tappable profile sheets
 - **Matching** — mutual likes trigger an animated match celebration with confetti, profile view, and chat actions
 - **Likes you** — blurred count teaser; liker identities are not sent to the client until a future premium entitlement is available
-- **Chat** — real-time text and image messages, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; images are privately stored and accessible only to conversation participants; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
+- **Chat** — real-time text and image messages, typing indicators, unread badges, in-app alerts, optional browser push and email alerts; remove individual messages or clear a conversation from your inbox without deleting the other person’s copy; images are privately stored and accessible only to conversation participants; 3 free messages to unmatched people per rolling 24 hours, then mutual match required for more
+- **Chat rooms** — join the public Melbourne Lounge or create a room and chat live with other members who join; room messages are retained and visible to room members
 - **Presence** — "Active now" indicators tracked live over sockets
 - **Safety** — report with reasons, block severs matches/conversations both ways
 - **PWA** — installable to home screen with the KRAVE icon

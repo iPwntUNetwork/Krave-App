@@ -1,3 +1,5 @@
+process.env.TZ = 'Australia/Melbourne';
+
 const express = require('express');
 const http = require('http');
 const { Server } = require('socket.io');
@@ -19,6 +21,9 @@ const {
 } = require('@simplewebauthn/server');
 const db = require('./db');
 const storage = require('./storage');
+const { DEFAULTS: AI_REPLY_DEFAULTS, generateReply, getConfig: getAiReplyConfig, isValidProviderBaseUrl } = require('./ai-replies');
+const { getAiReplyDelayMs, wait: waitForAiReply } = require('./ai-reply-timing');
+const { chooseImageForRequest } = require('./ai-image-library');
 
 const app = express();
 const server = http.createServer(app);
@@ -41,6 +46,47 @@ const BCRYPT_ROUNDS = 12;
 const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || '';
 const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || '';
 const PUSH_ENABLED = Boolean(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
+const AI_SETTING_DEFAULTS = {
+  enabled: true,
+  providerType: 'openai-compatible',
+  baseUrl: '',
+  model: '',
+  temperature: AI_REPLY_DEFAULTS.temperature,
+  maxTokens: AI_REPLY_DEFAULTS.maxTokens,
+  maxContextMessages: AI_REPLY_DEFAULTS.maxContextMessages,
+  timeoutSeconds: AI_REPLY_DEFAULTS.timeoutSeconds,
+  firstDelayMinSeconds: AI_REPLY_DEFAULTS.firstDelayMinSeconds,
+  firstDelayMaxSeconds: AI_REPLY_DEFAULTS.firstDelayMaxSeconds,
+  activeDelayMinSeconds: AI_REPLY_DEFAULTS.activeDelayMinSeconds,
+  activeDelayMaxSeconds: AI_REPLY_DEFAULTS.activeDelayMaxSeconds,
+  resumedDelayMinSeconds: AI_REPLY_DEFAULTS.resumedDelayMinSeconds,
+  resumedDelayMaxSeconds: AI_REPLY_DEFAULTS.resumedDelayMaxSeconds,
+};
+let latestAiReplyStatus = { state: 'idle', detail: 'No AI reply attempt recorded yet.', updatedAt: null };
+function setAiReplyStatus(state, detail, profileId = null) {
+  latestAiReplyStatus = { state, detail, profileId, updatedAt: new Date().toISOString() };
+}
+async function readAiSettings() {
+  const rows = await db.all('SELECT setting_key, setting_value FROM ai_settings');
+  const stored = Object.fromEntries(rows.map((row) => [row.setting_key, row.setting_value]));
+  const settings = { ...AI_SETTING_DEFAULTS };
+  for (const [key, value] of Object.entries(stored)) {
+    if (key === 'enabled') settings[key] = value === 'true';
+    else if (Object.prototype.hasOwnProperty.call(AI_REPLY_DEFAULTS, key)) settings[key] = Number(value);
+    else settings[key] = value;
+  }
+  settings.apiKey = Object.prototype.hasOwnProperty.call(stored, 'apiKey') ? String(stored.apiKey || '') : '';
+  return settings;
+}
+function publicAiSettings(settings) {
+  const { apiKey, ...visible } = settings;
+  return {
+    ...visible,
+    apiKeyConfigured: Boolean(String(apiKey || '').trim()),
+    providerReady: Boolean(getAiReplyConfig(settings)),
+    runtimeStatus: latestAiReplyStatus,
+  };
+}
 const LIVEKIT_URL = String(process.env.LIVEKIT_URL || '').trim();
 const LIVEKIT_API_KEY = String(process.env.LIVEKIT_API_KEY || '').trim();
 const LIVEKIT_API_SECRET = String(process.env.LIVEKIT_API_SECRET || '').trim();
@@ -130,6 +176,7 @@ app.use(helmet({
     },
   },
   crossOriginEmbedderPolicy: false,
+  crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
   frameguard: { action: 'sameorigin' },
   hsts: IS_PROD ? { maxAge: 31_536_000, includeSubDomains: true } : false,
   referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
@@ -1229,40 +1276,345 @@ app.get('/api/admin/users', adminAuth, ah(async (req, res) => {
   if (query.length < 2) return res.status(400).json({ error: 'Enter at least two characters or a user ID to search' });
   const pattern = `%${query.toLowerCase()}%`;
   const rows = await db.all(
-    `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at
+    `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
      FROM users
-     WHERE LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?
+     WHERE is_ai = 0 AND (LOWER(email) LIKE ? OR LOWER(name) LIKE ? OR CAST(id AS TEXT) = ?)
      ORDER BY created_at DESC LIMIT 50`,
     [pattern, pattern, query]
   );
   res.json(rows.map((user) => ({
     ...user,
+    avatar_url: safeMediaUrl(user.avatar_url),
     created_at: isoTime(user.created_at),
+    last_active: isoTime(user.last_active),
+    online: onlineUsers.has(Number(user.id)),
     ban_until: isoTime(user.ban_until),
     is_banned: accountIsSuspended(user),
     is_admin: isAdminUser(user),
   })));
 }));
 
-app.patch('/api/admin/users/:id/profile-text', adminAuth, writeLimiter, ah(async (req, res) => {
+app.get('/api/admin/users/all', adminAuth, ah(async (req, res) => {
+  const page = Math.max(1, Math.min(100000, Number.parseInt(req.query.page, 10) || 1));
+  const pageSize = Math.max(1, Math.min(100, Number.parseInt(req.query.limit, 10) || 50));
+  const [count, rows] = await Promise.all([
+    db.get('SELECT COUNT(*) AS total FROM users WHERE is_ai = 0'),
+    db.all(
+      `SELECT id, email, name, bio, age, city, avatar_url, is_admin, is_banned, ban_until, ban_reason, created_at, last_active
+       FROM users WHERE is_ai = 0 ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+      [pageSize, (page - 1) * pageSize]
+    ),
+  ]);
+  res.json({
+    users: rows.map((user) => ({
+      ...user,
+      avatar_url: safeMediaUrl(user.avatar_url),
+      created_at: isoTime(user.created_at),
+      last_active: isoTime(user.last_active),
+      online: onlineUsers.has(Number(user.id)),
+      ban_until: isoTime(user.ban_until),
+      is_banned: accountIsSuspended(user),
+      is_admin: isAdminUser(user),
+    })),
+    total: Number(count.total) || 0,
+    page,
+    pageSize,
+  });
+}));
+
+function parseAiAgentInterests(value) {
+  const source = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(source.map((item) => String(item).trim().slice(0, 40)).filter(Boolean))].slice(0, 20);
+}
+
+function serializeAiAgent(user) {
+  let interests = [];
+  try { interests = JSON.parse(user.interests || '[]'); } catch { interests = []; }
+  return {
+    id: Number(user.id),
+    is_ai: true,
+    name: user.name,
+    age: Number(user.age),
+    gender: user.gender || '',
+    show_me: user.show_me || 'everyone',
+    bio: user.bio || '',
+    interests,
+    city: user.city || '',
+    avatar_url: safeMediaUrl(user.avatar_url),
+    operator_notes: user.ai_operator_notes || '',
+    reply_instructions: user.ai_reply_instructions || '',
+    active: Number(user.is_hidden_from_discover) !== 1,
+    created_at: isoTime(user.created_at),
+  };
+}
+
+app.get('/api/admin/ai-settings', adminAuth, ah(async (req, res) => {
+  const settings = await readAiSettings();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(publicAiSettings(settings));
+}));
+
+app.put('/api/admin/ai-settings', adminAuth, writeLimiter, ah(async (req, res) => {
+  const body = req.body || {};
+  const current = await readAiSettings();
+  const next = { ...current };
+  if (body.enabled !== undefined) {
+    if (typeof body.enabled !== 'boolean') return res.status(400).json({ error: 'AI enabled must be true or false' });
+    next.enabled = body.enabled;
+  }
+  if (body.providerType !== undefined) {
+    if (!['openai-compatible', 'ollama'].includes(body.providerType)) return res.status(400).json({ error: 'Choose an available provider type' });
+    next.providerType = body.providerType;
+  }
+  if (body.baseUrl !== undefined) {
+    const baseUrl = String(body.baseUrl || '').trim();
+    if (!isValidProviderBaseUrl(baseUrl, next.providerType)) {
+      return res.status(400).json({ error: 'Provider URL is invalid or uses an unsupported protocol for this provider' });
+    }
+    next.baseUrl = baseUrl;
+  }
+  if (body.model !== undefined) {
+    next.model = String(body.model || '').trim().slice(0, 120);
+    if (!next.model) return res.status(400).json({ error: 'Model name is required' });
+  }
+  const numericLimits = {
+    temperature: [0, 2, false],
+    maxTokens: [1, 8192, true],
+    maxContextMessages: [1, 50, true],
+    timeoutSeconds: [1, 180, true],
+    firstDelayMinSeconds: [0, 3600, true],
+    firstDelayMaxSeconds: [0, 3600, true],
+    activeDelayMinSeconds: [0, 3600, true],
+    activeDelayMaxSeconds: [0, 3600, true],
+    resumedDelayMinSeconds: [0, 3600, true],
+    resumedDelayMaxSeconds: [0, 3600, true],
+  };
+  for (const [key, [min, max, integer]] of Object.entries(numericLimits)) {
+    if (body[key] === undefined) continue;
+    const value = Number(body[key]);
+    if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+      return res.status(400).json({ error: `${key} must be ${integer ? 'an integer' : 'a number'} from ${min} to ${max}` });
+    }
+    next[key] = value;
+  }
+  for (const prefix of ['first', 'active', 'resumed']) {
+    if (next[`${prefix}DelayMinSeconds`] > next[`${prefix}DelayMaxSeconds`]) {
+      return res.status(400).json({ error: `${prefix} reply delay minimum cannot exceed its maximum` });
+    }
+  }
+  const shouldWriteApiKey = body.clearApiKey === true || Boolean(String(body.apiKey || '').trim());
+  if (body.apiKey !== undefined && String(body.apiKey).trim()) {
+    const apiKey = String(body.apiKey).trim();
+    if (apiKey.length > 4096) return res.status(400).json({ error: 'Provider key is too long' });
+    next.apiKey = apiKey;
+  } else if (body.clearApiKey === true) {
+    next.apiKey = '';
+  }
+  const entries = Object.entries(next).filter(([key]) => key !== 'apiKey' || shouldWriteApiKey);
+  for (const [key, value] of entries) {
+    await db.run(
+      'INSERT INTO ai_settings (setting_key, setting_value) VALUES (?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value',
+      [key, String(value)]
+    );
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(publicAiSettings(await readAiSettings()));
+}));
+
+app.get('/api/admin/ai-agents', adminAuth, ah(async (req, res) => {
+  const rows = await db.all(
+    `SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at
+     FROM users WHERE is_ai = 1 ORDER BY created_at DESC, id DESC`
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(rows.map(serializeAiAgent));
+}));
+
+app.post('/api/admin/ai-agents', adminAuth, writeLimiter, ah(async (req, res) => {
+  const body = req.body || {};
+  const name = String(body.name || '').trim().slice(0, 60);
+  const age = Number(body.age);
+  const gender = String(body.gender || '').trim().slice(0, 30);
+  const cityInput = String(body.city || '').trim().slice(0, 80);
+  const bio = String(body.bio || '').trim().slice(0, 1000);
+  const operatorNotes = String(body.operatorNotes || '').trim().slice(0, 5000);
+  const replyInstructions = String(body.replyInstructions || '').trim().slice(0, 2000);
+  const interests = parseAiAgentInterests(body.interests);
+  const showMe = ['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe) ? body.showMe : 'everyone';
+  if (!name) return res.status(400).json({ error: 'Add a display name for the AI profile' });
+  if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: 'Age must be an integer from 18 to 99' });
+  if (!['', 'female', 'male', 'non-binary'].includes(gender.toLowerCase())) return res.status(400).json({ error: 'Choose a supported gender or leave it unspecified' });
+  if (body.showMe != null && !['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe)) return res.status(400).json({ error: 'Choose a valid audience preference' });
+  if (body.active != null && typeof body.active !== 'boolean') return res.status(400).json({ error: 'Active must be true or false' });
+  if (!cityInput) return res.status(400).json({ error: 'Add a suburb or city for the AI profile' });
+  const location = await resolveLocation({ city: cityInput });
+  if (location.error) return res.status(400).json({ error: location.error });
+  const privateEmail = `agent-${crypto.randomBytes(18).toString('hex')}@managed.krave.invalid`;
+  const neverUsedPassword = crypto.randomBytes(48).toString('base64url');
+  const passwordHash = bcrypt.hashSync(neverUsedPassword, BCRYPT_ROUNDS);
+  const result = await db.run(
+    `INSERT INTO users (email, password_hash, name, age, gender, bio, interests, lat, lng, city, show_me, is_ai, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)` ,
+    [privateEmail, passwordHash, name, age, gender, bio, JSON.stringify(interests), location.lat, location.lng, location.city, showMe, operatorNotes, replyInstructions, body.active === false ? 1 : 0]
+  );
+  const created = await db.get(
+    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at FROM users WHERE id = ?',
+    [result.lastInsertRowid]
+  );
+  res.status(201).json(serializeAiAgent(created));
+}));
+
+app.patch('/api/admin/ai-agents/:id', adminAuth, writeLimiter, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  const current = await db.get('SELECT * FROM users WHERE id = ? AND is_ai = 1', [id]);
+  if (!current) return res.status(404).json({ error: 'AI profile not found' });
+  const body = req.body || {};
+  const name = body.name == null ? current.name : String(body.name).trim().slice(0, 60);
+  const age = body.age == null ? Number(current.age) : Number(body.age);
+  const gender = body.gender == null ? current.gender : String(body.gender).trim().slice(0, 30);
+  const bio = body.bio == null ? current.bio : String(body.bio).trim().slice(0, 1000);
+  const cityInput = body.city == null ? current.city : String(body.city).trim().slice(0, 80);
+  const interests = body.interests == null ? parseAiAgentInterests(current.interests) : parseAiAgentInterests(body.interests);
+  const operatorNotes = body.operatorNotes == null ? (current.ai_operator_notes || '') : String(body.operatorNotes).trim().slice(0, 5000);
+  const replyInstructions = body.replyInstructions == null ? (current.ai_reply_instructions || '') : String(body.replyInstructions).trim().slice(0, 2000);
+  const showMe = body.showMe == null ? (current.show_me || 'everyone') : (['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe) ? body.showMe : 'everyone');
+  if (!name) return res.status(400).json({ error: 'Add a display name for the AI profile' });
+  if (!Number.isInteger(age) || age < 18 || age > 99) return res.status(400).json({ error: 'Age must be an integer from 18 to 99' });
+  if (!['', 'female', 'male', 'non-binary'].includes(gender.toLowerCase())) return res.status(400).json({ error: 'Choose a supported gender or leave it unspecified' });
+  if (body.showMe != null && !['everyone', 'women', 'men', 'nonbinary'].includes(body.showMe)) return res.status(400).json({ error: 'Choose a valid audience preference' });
+  if (!cityInput) return res.status(400).json({ error: 'Add a suburb or city for the AI profile' });
+  const cityChanged = body.city != null && cityInput !== String(current.city || '');
+  const location = cityChanged ? await resolveLocation({ city: cityInput }) : { city: current.city, lat: current.lat, lng: current.lng };
+  if (location.error) return res.status(400).json({ error: location.error });
+  if (body.active != null && typeof body.active !== 'boolean') return res.status(400).json({ error: 'Active must be true or false' });
+  const active = body.active == null ? Number(current.is_hidden_from_discover) !== 1 : body.active;
+  await db.run(
+    `UPDATE users SET name = ?, age = ?, gender = ?, bio = ?, interests = ?, city = ?, lat = ?, lng = ?, show_me = ?, ai_operator_notes = ?, ai_reply_instructions = ?, is_hidden_from_discover = ?
+     WHERE id = ? AND is_ai = 1`,
+    [name, age, gender, bio, JSON.stringify(interests), location.city, location.lat, location.lng, showMe, operatorNotes, replyInstructions, active ? 0 : 1, id]
+  );
+  const updated = await db.get(
+    'SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at FROM users WHERE id = ?',
+    [id]
+  );
+  res.json(serializeAiAgent(updated));
+}));
+
+app.post('/api/admin/ai-agents/:id/photos', adminAuth, writeLimiter, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  const agent = await db.get('SELECT id, avatar_url FROM users WHERE id = ? AND is_ai = 1', [id]);
+  if (!agent) return res.status(404).json({ error: 'AI profile not found' });
+  const { dataUrl } = req.body || {};
+  const count = Number((await db.get('SELECT COUNT(*) AS c FROM photos WHERE user_id = ?', [id])).c);
+  if (count >= MAX_PHOTOS) return res.status(400).json({ error: `This profile can have up to ${MAX_PHOTOS} photos` });
+  try {
+    const url = await storage.savePhoto(id, dataUrl);
+    await db.run('INSERT INTO photos (user_id, url, position) VALUES (?, ?, ?)', [id, url, count]);
+    if (!agent.avatar_url) await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [url, id]);
+    const updated = await db.get('SELECT id, name, age, gender, show_me, bio, interests, city, avatar_url, ai_operator_notes, ai_reply_instructions, is_hidden_from_discover, created_at FROM users WHERE id = ?', [id]);
+    res.status(201).json(serializeAiAgent(updated));
+  } catch (error) {
+    const status = error.statusCode === 400 || error.status === 413 ? (error.status || 400) : 503;
+    res.status(status).json({ error: status < 500 ? error.message : 'Photo storage is temporarily unavailable' });
+  }
+}));
+
+function parseAiImageTags(value) {
+  const source = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(source.map((tag) => String(tag).trim().toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 20);
+}
+
+function serializeAiAgentImage(image) {
+  let tags = [];
+  try { tags = JSON.parse(image.tags || '[]'); } catch { tags = []; }
+  return {
+    id: Number(image.id),
+    category: image.category,
+    description: image.description || '',
+    tags: Array.isArray(tags) ? tags : [],
+    created_at: isoTime(image.created_at),
+    url: `/api/admin/ai-agent-images/${Number(image.id)}/media`,
+  };
+}
+
+app.get('/api/admin/ai-agents/:id/images', adminAuth, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  if (!await db.get('SELECT id FROM users WHERE id = ? AND is_ai = 1', [id])) return res.status(404).json({ error: 'AI profile not found' });
+  const images = await db.all('SELECT id, category, description, tags, created_at FROM ai_agent_images WHERE user_id = ? ORDER BY id DESC', [id]);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(images.map(serializeAiAgentImage));
+}));
+
+app.post('/api/admin/ai-agents/:id/images', adminAuth, writeLimiter, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  if (!await db.get('SELECT id FROM users WHERE id = ? AND is_ai = 1', [id])) return res.status(404).json({ error: 'AI profile not found' });
+  const category = req.body?.category;
+  if (!['normal', 'explicit'].includes(category)) return res.status(400).json({ error: 'Choose normal or explicit for this image' });
+  const description = String(req.body?.description || '').trim().slice(0, 240);
+  const tags = parseAiImageTags(req.body?.tags);
+  const dataUrl = req.body?.dataUrl;
+  if (!dataUrl) return res.status(400).json({ error: 'Choose an image to upload' });
+  const count = Number((await db.get('SELECT COUNT(*) AS c FROM ai_agent_images WHERE user_id = ?', [id])).c);
+  if (count >= 100) return res.status(400).json({ error: 'This profile can have up to 100 shareable images' });
+  let storageKey = null;
+  try {
+    if (!storage.privateMediaEnabled()) return res.status(503).json({ error: 'Private image storage is not configured yet' });
+    storageKey = await storage.savePrivateMedia(id, dataUrl, 'private');
+    const inserted = await db.run(
+      'INSERT INTO ai_agent_images (user_id, storage_key, category, description, tags) VALUES (?, ?, ?, ?, ?)',
+      [id, storageKey, category, description, JSON.stringify(tags)]
+    );
+    const saved = await db.get('SELECT id, category, description, tags, created_at FROM ai_agent_images WHERE id = ?', [inserted.lastInsertRowid]);
+    res.status(201).json(serializeAiAgentImage(saved));
+  } catch (error) {
+    if (storageKey) await storage.deletePrivateMedia(storageKey).catch(() => {});
+    const status = error.statusCode === 400 || error.status === 413 ? (error.status || 400) : 503;
+    res.status(status).json({ error: status < 500 ? error.message : 'Image storage is temporarily unavailable' });
+  }
+}));
+
+app.delete('/api/admin/ai-agents/:id/images/:imageId', adminAuth, writeLimiter, ah(async (req, res) => {
+  const profileId = Number(req.params.id);
+  const imageId = Number(req.params.imageId);
+  if (!Number.isInteger(profileId) || profileId < 1 || !Number.isInteger(imageId) || imageId < 1) return res.status(400).json({ error: 'Choose a valid AI image' });
+  const image = await db.get('SELECT id, storage_key FROM ai_agent_images WHERE id = ? AND user_id = ?', [imageId, profileId]);
+  if (!image) return res.status(404).json({ error: 'AI image not found' });
+  await storage.deletePrivateMedia(image.storage_key);
+  await db.run('DELETE FROM ai_agent_images WHERE id = ? AND user_id = ?', [imageId, profileId]);
+  res.json({ ok: true });
+}));
+
+app.get('/api/admin/ai-agent-images/:imageId/media', adminAuth, ah(async (req, res) => {
+  const imageId = Number(req.params.imageId);
+  if (!Number.isInteger(imageId) || imageId < 1) return res.sendStatus(404);
+  const image = await db.get('SELECT storage_key FROM ai_agent_images WHERE id = ?', [imageId]);
+  if (!image) return res.sendStatus(404);
+  const media = await storage.getPrivateMedia(image.storage_key);
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  res.setHeader('Vary', 'Cookie, Authorization');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Content-Type', media.contentType);
+  res.setHeader('Content-Disposition', 'inline');
+  res.send(media.buffer);
+}));
+
+app.post('/api/admin/users/:id/remove-content', adminAuth, writeLimiter, ah(async (req, res) => {
   const userId = Number(req.params.id);
-  if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id) {
-    return res.status(400).json({ error: 'Choose a valid non-admin member account' });
+  const field = req.body?.field;
+  if (!Number.isInteger(userId) || userId < 1 || userId === req.adminUser.id || !['name', 'bio'].includes(field)) {
+    return res.status(400).json({ error: 'Choose a valid member and content field' });
   }
   const target = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [userId]);
   if (!target) return res.status(404).json({ error: 'User not found' });
-  if (isAdminUser(target)) return res.status(403).json({ error: 'Moderator accounts cannot be edited from this panel' });
-  const rawName = req.body?.name;
-  const rawBio = req.body?.bio;
-  if (typeof rawName !== 'string' || typeof rawBio !== 'string') {
-    return res.status(400).json({ error: 'A display name and bio are required' });
-  }
-  const name = rawName.trim();
-  const bio = rawBio.trim();
-  if (!name || name.length > 60) return res.status(400).json({ error: 'Display name must be between 1 and 60 characters' });
-  if (bio.length > 1000) return res.status(400).json({ error: 'Bio must be 1000 characters or fewer' });
-  await db.run('UPDATE users SET name = ?, bio = ? WHERE id = ?', [name, bio, userId]);
-  res.json({ ok: true, id: userId, name, bio });
+  if (isAdminUser(target)) return res.status(403).json({ error: 'Moderator accounts cannot be changed from this panel' });
+  const column = field === 'name' ? 'name' : 'bio';
+  await db.run(`UPDATE users SET ${column} = ? WHERE id = ?`, ['[content removed]', userId]);
+  res.json({ ok: true, id: userId, field, value: '[content removed]' });
 }));
 
 app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
@@ -1271,17 +1623,28 @@ app.get('/api/admin/users/:id/photos', adminAuth, ah(async (req, res) => {
   const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
   if (!user) return res.status(404).json({ error: 'User not found' });
   const photos = await db.all('SELECT id, url, position FROM photos WHERE user_id = ? ORDER BY position, id', [userId]);
-  res.json(photos.map((photo) => ({ ...photo, is_avatar: photo.url === user.avatar_url })));
+  const listed = photos.map((photo) => ({ ...photo, url: safeMediaUrl(photo.url), is_avatar: photo.url === user.avatar_url }));
+  if (user.avatar_url && !photos.some((photo) => photo.url === user.avatar_url)) {
+    listed.unshift({ id: 0, url: safeMediaUrl(user.avatar_url), position: -1, is_avatar: true, legacy_avatar: true });
+  }
+  res.json(listed);
 }));
 
 app.delete('/api/admin/users/:id/photos/:photoId', adminAuth, ah(async (req, res) => {
   const userId = Number(req.params.id);
   const photoId = Number(req.params.photoId);
-  if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(photoId) || photoId < 1) {
+  if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(photoId) || photoId < 0) {
     return res.status(400).json({ error: 'Invalid user or photo id' });
   }
   const user = await db.get('SELECT id, avatar_url FROM users WHERE id = ?', [userId]);
   if (!user) return res.status(404).json({ error: 'User not found' });
+  if (photoId === 0) {
+    if (!user.avatar_url) return res.status(404).json({ error: 'Profile image not found' });
+    await storage.deletePhoto(user.avatar_url);
+    const next = await db.get('SELECT url FROM photos WHERE user_id = ? ORDER BY position, id LIMIT 1', [userId]);
+    await db.run('UPDATE users SET avatar_url = ? WHERE id = ?', [next ? next.url : '', userId]);
+    return res.json({ ok: true });
+  }
   const photo = await db.get('SELECT id, url FROM photos WHERE id = ? AND user_id = ?', [photoId, userId]);
   if (!photo) return res.status(404).json({ error: 'Photo not found' });
   await storage.deletePhoto(photo.url);
@@ -1561,6 +1924,7 @@ app.get('/api/me', auth, ah(async (req, res) => {
   const unmatchedMessages = await unmatchedMessageQuota(me.id);
   res.json({
     ...(await publicUser(me, { self: true })),
+    is_admin: isAdminUser(me),
     email: me.email,
     lat: me.lat,
     lng: me.lng,
@@ -1586,7 +1950,6 @@ app.put('/api/me', auth, writeLimiter, ah(async (req, res) => {
   if ((lat != null && lat !== '' && !Number.isFinite(Number(lat))) || (lng != null && lng !== '' && !Number.isFinite(Number(lng)))) {
     return res.status(400).json({ error: 'Invalid coordinates' });
   }
-
   let nextCity = city != null ? String(city).trim().slice(0, 80) : me.city;
   let nextLat = lat != null && lat !== '' ? Number(lat) : me.lat;
   let nextLng = lng != null && lng !== '' ? Number(lng) : me.lng;
@@ -1739,7 +2102,13 @@ app.get('/api/nearby', auth, ah(async (req, res) => {
 const UNMATCHED_MESSAGE_LIMIT = 3;
 const unmatchedSendTails = new Map();
 
+async function isAdminAccount(userId) {
+  const user = await db.get('SELECT id, email, is_admin FROM users WHERE id = ?', [userId]);
+  return isAdminUser(user);
+}
+
 async function unmatchedMessageQuota(userId) {
+  if (await isAdminAccount(userId)) return { limit: null, used: 0, remaining: null, resetAt: null, unlimited: true };
   const row = await db.get(
     "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM messages WHERE sender_id = ? AND is_unmatched = 1 AND created_at > datetime('now', '-24 hours')",
     [userId]
@@ -1785,7 +2154,7 @@ async function checkConversationSend(senderId, receiverId) {
   );
   if (target.is_hidden_from_discover && !matched && !priorMessage) return { status: 404, error: 'Profile not available' };
   const quota = await unmatchedMessageQuota(senderId);
-  if (!matched && quota.remaining <= 0) {
+  if (!matched && !quota.unlimited && quota.remaining <= 0) {
     return { status: 429, code: 'UNMATCHED_MESSAGE_LIMIT', error: 'Your 3 free messages for the last 24 hours are used. Match with this person to keep chatting.', quota };
   }
   return { target, matched, quota };
@@ -1797,7 +2166,7 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
     const check = await checkConversationSend(senderId, receiverId);
     if (check.status) return check;
     const { matched, quota } = check;
-    const isUnmatched = matched ? 0 : 1;
+    const isUnmatched = matched || check.quota.unlimited ? 0 : 1;
     const info = await db.run(
       'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, ?, ?)',
       [senderId, receiverId, String(text || '').trim(), isUnmatched, imageKey]
@@ -1807,7 +2176,116 @@ async function sendConversationMessage(senderId, receiverId, text, imageKey = nu
   });
 }
 
+const aiReplyTails = new Map();
+
+async function createAiReplyForLatest(aiUserId, memberId) {
+  const aiProfile = await db.get('SELECT id, name, age, gender, city, bio, interests, ai_reply_instructions, is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
+  if (!aiProfile || !aiProfile.is_ai || aiProfile.is_hidden_from_discover) return null;
+  if ((await blockedIds(memberId)).has(aiUserId)) return null;
+  const aiSettings = await readAiSettings();
+  if (!getAiReplyConfig(aiSettings)) {
+    const detail = !aiSettings.enabled
+      ? 'AI replies are disabled in moderation settings.'
+      : !String(aiSettings.baseUrl || '').trim()
+        ? 'Provider URL is not set in moderation settings.'
+        : !String(aiSettings.model || '').trim()
+          ? 'Model name is not set in moderation settings.'
+          : 'AI provider settings are invalid; check the URL and provider type.';
+    setAiReplyStatus('not_configured', detail, aiUserId);
+    return null;
+  }
+
+  const historyQuery = `SELECT * FROM (
+       SELECT id, sender_id, receiver_id, text, created_at
+       FROM messages
+       WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+       ORDER BY id DESC LIMIT 24
+     ) recent ORDER BY id ASC`;
+  const historyParams = [aiUserId, memberId, memberId, aiUserId];
+  const initialHistory = await db.all(historyQuery, historyParams);
+  const initialLatest = initialHistory[initialHistory.length - 1];
+  if (!initialLatest || Number(initialLatest.sender_id) !== Number(memberId) || !String(initialLatest.text || '').trim()) return null;
+
+  const replyDelayMs = getAiReplyDelayMs(initialHistory, aiUserId, Math.random, aiSettings);
+  if (replyDelayMs > 0) setAiReplyStatus('waiting', `Waiting ${Math.ceil(replyDelayMs / 1000)} seconds before sending the request.`, aiUserId);
+  else setAiReplyStatus('requesting', 'Sending request to the configured provider.', aiUserId);
+  await waitForAiReply(replyDelayMs);
+
+  const currentProfileBeforeReply = await db.get('SELECT is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
+  if (!currentProfileBeforeReply?.is_ai || currentProfileBeforeReply.is_hidden_from_discover || (await blockedIds(memberId)).has(aiUserId)) return null;
+  const history = await db.all(historyQuery, historyParams);
+  const latest = history[history.length - 1];
+  if (!latest || Number(latest.sender_id) !== Number(memberId) || !String(latest.text || '').trim()) return null;
+
+  setAiReplyStatus('requesting', 'Waiting for a response from the configured provider.', aiUserId);
+  const replyText = await generateReply(aiProfile, history, aiSettings);
+  if (!replyText) {
+    setAiReplyStatus('empty_response', 'The provider returned an empty reply.', aiUserId);
+    return null;
+  }
+
+  // Do not post a stale model response if the member has sent another message
+  // while the provider was generating; the queued follow-up will use the newer context.
+  const latestNow = await db.get(
+    'SELECT id, sender_id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?) ORDER BY id DESC LIMIT 1',
+    [aiUserId, memberId, memberId, aiUserId]
+  );
+  const currentProfile = await db.get('SELECT is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
+  if (Number(latestNow?.id) !== Number(latest.id) || !currentProfile?.is_ai || currentProfile.is_hidden_from_discover || (await blockedIds(memberId)).has(aiUserId)) return null;
+
+  let imageKey = null;
+  try {
+    const recipient = await db.get('SELECT age, age_confirmed_at FROM users WHERE id = ?', [memberId]);
+    const availableImages = await db.all(
+      'SELECT id, category, description, tags, storage_key FROM ai_agent_images WHERE user_id = ? ORDER BY id',
+      [aiUserId]
+    );
+    const selectedImage = chooseImageForRequest(latest.text, availableImages, {
+      adultEligible: Number(recipient?.age) >= 18 && Boolean(recipient?.age_confirmed_at),
+    });
+    if (selectedImage) imageKey = await storage.copyPrivateMedia(aiUserId, selectedImage.storage_key, 'message-images');
+  } catch (error) {
+    console.warn('[ai-image] Could not attach a managed-profile image:', String(error?.message || 'storage error').slice(0, 250));
+  }
+
+  let info;
+  try {
+    info = await db.run(
+      'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, 0, ?)',
+      [aiUserId, memberId, replyText, imageKey]
+    );
+  } catch (error) {
+    if (imageKey) await storage.deletePrivateMedia(imageKey).catch(() => {});
+    throw error;
+  }
+  const stored = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
+  const payload = { ...publicMessage(stored), created_at: isoTime(stored.created_at), conversationWith: aiUserId };
+  io.to(`user:${memberId}`).emit('message:new', payload);
+  setAiReplyStatus('replied', 'Reply generated and delivered.', aiUserId);
+  return payload;
+}
+
+function queueAiReply(aiUserId, memberId) {
+  const key = `${aiUserId}:${memberId}`;
+  const previous = aiReplyTails.get(key) || Promise.resolve();
+  const next = previous.catch(() => {}).then(() => createAiReplyForLatest(aiUserId, memberId)).catch((error) => {
+    const message = String(error?.message || '');
+    const detail = /^AI provider returned HTTP \d+/.test(message)
+      ? message.slice(0, 450)
+      : error?.name === 'AbortError'
+        ? 'Provider request timed out.'
+        : `Provider request failed${error?.cause?.code ? ` (${error.cause.code})` : ''}.`;
+    setAiReplyStatus('provider_error', detail, aiUserId);
+    console.warn('[ai-reply] Could not generate a reply:', detail);
+    return null;
+  });
+  aiReplyTails.set(key, next);
+  void next.finally(() => { if (aiReplyTails.get(key) === next) aiReplyTails.delete(key); });
+  return next;
+}
+
 async function swipeQuota(userId) {
+  if (await isAdminAccount(userId)) return { limit: null, used: 0, remaining: null, resetAt: null, unlimited: true };
   const row = await db.get(
     "SELECT COUNT(*) AS c, MIN(created_at) AS oldest FROM likes WHERE from_user = ? AND created_at > datetime('now', '-24 hours')",
     [userId]
@@ -1850,7 +2328,7 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
   const existing = await db.get('SELECT id FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, target.id]);
   if (!existing) {
     const quota = await swipeQuota(req.user.id);
-    if (quota.remaining <= 0) {
+    if (!quota.unlimited && quota.remaining <= 0) {
       return res.status(429).json({
         error: `You've used all ${quota.limit} swipes for today — resets in ${formatSwipeReset(quota.resetAt)}.`,
         code: 'SWIPE_LIMIT',
@@ -1869,12 +2347,61 @@ app.post('/api/swipe', auth, writeLimiter, ah(async (req, res) => {
     );
     if (back) matched = true;
   }
+  io.to(`user:${target.id}`).emit('likes:changed');
+  if (existing && type === 'pass') io.to(`user:${target.id}`).emit('matches:changed');
   if (matched) {
     const me = await db.get('SELECT * FROM users WHERE id = ?', [req.user.id]);
     io.to(`user:${target.id}`).emit('match:new', await publicUser(me, { isMatch: true, viewerId: target.id }));
     void deliverUserNotification(target.id, 'match', { type: 'match', title: 'It’s a match!', body: 'You have a new match on KRAVE.', url: '/?tab=matches' });
   }
   res.json({ matched, match: matched ? await publicUser(target, { isMatch: true, viewerId: req.user.id }) : null, swipes: await swipeQuota(req.user.id) });
+}));
+
+// ---------- public chat rooms ----------
+const DEFAULT_CHAT_ROOM = 'Melbourne Lounge';
+
+async function ensureDefaultChatRoom() {
+  let room = await db.get('SELECT id, name, created_at FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [DEFAULT_CHAT_ROOM]);
+  if (room) return room;
+  try {
+    await db.run('INSERT INTO chat_rooms (name) VALUES (?)', [DEFAULT_CHAT_ROOM]);
+  } catch (error) {
+    // Another app instance may have created the default room at the same time.
+    room = await db.get('SELECT id, name, created_at FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [DEFAULT_CHAT_ROOM]);
+    if (!room) throw error;
+  }
+  return db.get('SELECT id, name, created_at FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [DEFAULT_CHAT_ROOM]);
+}
+
+app.get('/api/chat-rooms', auth, ah(async (req, res) => {
+  await ensureDefaultChatRoom();
+  const rooms = await db.all(
+    `SELECT r.id, r.name, r.created_at, COALESCE(u.name, 'KRAVE') AS creator_name,
+       (SELECT COUNT(*) FROM chat_room_messages m WHERE m.room_id = r.id) AS message_count
+     FROM chat_rooms r LEFT JOIN users u ON u.id = r.created_by
+     ORDER BY CASE WHEN LOWER(r.name) = LOWER(?) THEN 0 ELSE 1 END, LOWER(r.name)`,
+    [DEFAULT_CHAT_ROOM]
+  );
+  res.json(rooms.map((room) => ({ ...room, created_at: isoTime(room.created_at), message_count: Number(room.message_count) || 0 })));
+}));
+
+app.post('/api/chat-rooms', auth, ah(async (req, res) => {
+  const name = String(req.body?.name || '').trim().replace(/\s+/g, ' ');
+  if (name.length < 2 || name.length > 40) return res.status(400).json({ error: 'Room names must be between 2 and 40 characters.' });
+  const created = await db.get('SELECT COUNT(*) AS count FROM chat_rooms WHERE created_by = ?', [req.user.id]);
+  if (Number(created?.count) >= 10) return res.status(429).json({ error: 'You have reached the limit of 10 rooms you can create.' });
+  const exists = await db.get('SELECT id FROM chat_rooms WHERE LOWER(name) = LOWER(?)', [name]);
+  if (exists) return res.status(409).json({ error: 'A room with that name already exists.' });
+  let result;
+  try {
+    result = await db.run('INSERT INTO chat_rooms (name, created_by) VALUES (?, ?)', [name, req.user.id]);
+  } catch (error) {
+    if (/unique|duplicate/i.test(error.message || '')) return res.status(409).json({ error: 'A room with that name already exists.' });
+    throw error;
+  }
+  const room = await db.get('SELECT id, name, created_at FROM chat_rooms WHERE id = ?', [result.lastInsertRowid]);
+  io.emit('chat-rooms:changed');
+  res.status(201).json({ ...room, created_at: isoTime(room.created_at) });
 }));
 
 // ---------- matches ----------
@@ -1901,15 +2428,22 @@ app.get('/api/matches', auth, ah(async (req, res) => {
   const out = [];
   for (const u of rows) {
     if (blocked.has(u.id)) continue;
+    const clear = await db.get('SELECT cleared_through_id FROM conversation_clears WHERE user_id = ? AND other_user_id = ?', [req.user.id, u.id]);
+    const clearedThroughId = Number(clear?.cleared_through_id) || 0;
     const last = await db.get(
-      `SELECT * FROM messages
-       WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-       ORDER BY id DESC LIMIT 1`,
-      [req.user.id, u.id, u.id, req.user.id]
+      `SELECT m.* FROM messages m
+       WHERE ((m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?))
+         AND m.id > ?
+         AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)
+       ORDER BY m.id DESC LIMIT 1`,
+      [req.user.id, u.id, u.id, req.user.id, clearedThroughId, req.user.id]
     );
+    if ((clear && !last) || (!last && !Number(u.is_match))) continue;
     const unread = await db.get(
-      'SELECT COUNT(*) AS c FROM messages WHERE sender_id = ? AND receiver_id = ? AND read = 0',
-      [u.id, req.user.id]
+      `SELECT COUNT(*) AS c FROM messages m
+       WHERE m.sender_id = ? AND m.receiver_id = ? AND m.read = 0 AND m.id > ?
+         AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)`,
+      [u.id, req.user.id, clearedThroughId, req.user.id]
     );
     out.push({
       ...(await publicUser(u, { isMatch: Boolean(Number(u.is_match)), viewerId: req.user.id })),
@@ -1937,12 +2471,21 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
     [req.user.id, otherId, otherId, req.user.id]
   );
   if (other.is_hidden_from_discover && !matched && !priorMessage) return res.status(404).json({ error: 'Profile not available' });
-  await db.run('UPDATE messages SET read = 1 WHERE sender_id = ? AND receiver_id = ?', [otherId, req.user.id]);
+  const clear = await db.get('SELECT cleared_through_id FROM conversation_clears WHERE user_id = ? AND other_user_id = ?', [req.user.id, otherId]);
+  const clearedThroughId = Number(clear?.cleared_through_id) || 0;
+  await db.run(
+    `UPDATE messages SET read = 1
+     WHERE sender_id = ? AND receiver_id = ? AND id > ?
+       AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = messages.id AND h.user_id = ?)`,
+    [otherId, req.user.id, clearedThroughId, req.user.id]
+  );
   const messages = await db.all(
-    `SELECT * FROM messages
-     WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-     ORDER BY id ASC`,
-    [req.user.id, otherId, otherId, req.user.id]
+    `SELECT m.* FROM messages m
+     WHERE ((m.sender_id = ? AND m.receiver_id = ?) OR (m.sender_id = ? AND m.receiver_id = ?))
+       AND m.id > ?
+       AND NOT EXISTS (SELECT 1 FROM message_hides h WHERE h.message_id = m.id AND h.user_id = ?)
+     ORDER BY m.id ASC`,
+    [req.user.id, otherId, otherId, req.user.id, clearedThroughId, req.user.id]
   );
   res.json({
     user: await publicUser(other, { isMatch: matched, viewerId: req.user.id }),
@@ -1950,6 +2493,45 @@ app.get('/api/messages/:userId', auth, ah(async (req, res) => {
     unmatched_messages: await unmatchedMessageQuota(req.user.id),
     messages: messages.map((m) => ({ ...publicMessage(m), created_at: isoTime(m.created_at) })),
   });
+}));
+
+app.delete('/api/conversations/:userId', auth, writeLimiter, ah(async (req, res) => {
+  const otherId = Number.parseInt(req.params.userId, 10);
+  if (!Number.isInteger(otherId) || otherId < 1 || otherId === Number(req.user.id)) return res.status(400).json({ error: 'Choose a valid conversation' });
+  if (!await db.get('SELECT id FROM users WHERE id = ?', [otherId])) return res.status(404).json({ error: 'Conversation not found' });
+  const latest = await db.get(
+    'SELECT COALESCE(MAX(id), 0) AS id FROM messages WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)',
+    [req.user.id, otherId, otherId, req.user.id]
+  );
+  const clearedThroughId = Number(latest?.id) || 0;
+  const matched = await isMatch(req.user.id, otherId);
+  if (!matched && !clearedThroughId) return res.status(404).json({ error: 'Conversation not found' });
+  await db.run(
+    `INSERT INTO conversation_clears (user_id, other_user_id, cleared_through_id) VALUES (?, ?, ?)
+     ON CONFLICT(user_id, other_user_id) DO UPDATE SET cleared_through_id = excluded.cleared_through_id`,
+    [req.user.id, otherId, clearedThroughId]
+  );
+  io.to(`user:${req.user.id}`).emit('conversation:cleared', { otherUserId: otherId, clearedThroughId });
+  res.json({ ok: true, clearedThroughId });
+}));
+
+app.delete('/api/messages/:userId/:messageId', auth, writeLimiter, ah(async (req, res) => {
+  const otherId = Number.parseInt(req.params.userId, 10);
+  const messageId = Number.parseInt(req.params.messageId, 10);
+  if (!Number.isInteger(otherId) || otherId < 1 || !Number.isInteger(messageId) || messageId < 1 || otherId === Number(req.user.id)) {
+    return res.status(400).json({ error: 'Choose a valid message' });
+  }
+  const message = await db.get(
+    'SELECT id FROM messages WHERE id = ? AND ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))',
+    [messageId, req.user.id, otherId, otherId, req.user.id]
+  );
+  if (!message) return res.status(404).json({ error: 'Message not found in this conversation' });
+  await db.run(
+    'INSERT INTO message_hides (user_id, message_id) VALUES (?, ?) ON CONFLICT(user_id, message_id) DO NOTHING',
+    [req.user.id, messageId]
+  );
+  io.to(`user:${req.user.id}`).emit('message:deleted', { messageId, conversationWith: otherId });
+  res.json({ ok: true });
 }));
 
 app.get('/api/message-images/:messageId', auth, ah(async (req, res) => {
@@ -1961,6 +2543,10 @@ app.get('/api/message-images/:messageId', auth, ah(async (req, res) => {
   const receiverId = Number(message.receiver_id);
   if (Number(req.user.id) !== senderId && Number(req.user.id) !== receiverId) return res.sendStatus(404);
   if ((await blockedIds(req.user.id)).has(Number(req.user.id) === senderId ? receiverId : senderId)) return res.sendStatus(404);
+  const otherId = Number(req.user.id) === senderId ? receiverId : senderId;
+  const clear = await db.get('SELECT cleared_through_id FROM conversation_clears WHERE user_id = ? AND other_user_id = ?', [req.user.id, otherId]);
+  if (Number(message.id) <= (Number(clear?.cleared_through_id) || 0)) return res.sendStatus(404);
+  if (await db.get('SELECT message_id FROM message_hides WHERE user_id = ? AND message_id = ?', [req.user.id, messageId])) return res.sendStatus(404);
   const media = await storage.getPrivateMedia(message.image_key);
   res.setHeader('Cache-Control', 'private, no-store, max-age=0');
   res.setHeader('Vary', 'Cookie, Authorization');
@@ -1981,6 +2567,9 @@ app.post('/api/messages/:userId', auth, messageLimiter, writeLimiter, ah(async (
   const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
   io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
   void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
+  // Keep the send request responsive; the AI reply is generated later and
+  // delivered over the conversation socket when its randomized delay expires.
+  void queueAiReply(otherId, req.user.id);
   res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
 }));
 
@@ -2004,6 +2593,7 @@ app.post('/api/messages/:userId/image', auth, messageLimiter, writeLimiter, ah(a
     const payload = { ...publicMessage(result.message), created_at: isoTime(result.message.created_at) };
     io.to(`user:${otherId}`).emit('message:new', { ...payload, conversationWith: req.user.id });
     void deliverUserNotification(otherId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
+    if (caption) void queueAiReply(otherId, req.user.id);
     res.json({ ...payload, is_match: result.matched, unmatched_messages: result.quota });
   } catch (error) {
     if (imageKey) await storage.deletePrivateMedia(imageKey).catch(() => {});
@@ -2250,8 +2840,11 @@ app.get('/api/likes', auth, ah(async (req, res) => {
 }));
 
 app.post('/api/unlike', auth, writeLimiter, ah(async (req, res) => {
-  const { userId } = req.body || {};
-  await db.run('DELETE FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, parseInt(userId)]);
+  const targetId = Number.parseInt((req.body || {}).userId, 10);
+  if (!Number.isInteger(targetId) || targetId < 1 || targetId === req.user.id) return res.status(400).json({ error: 'Choose a valid user' });
+  await db.run('DELETE FROM likes WHERE from_user = ? AND to_user = ?', [req.user.id, targetId]);
+  io.to(`user:${targetId}`).emit('likes:changed');
+  io.to(`user:${targetId}`).emit('matches:changed');
   res.json({ ok: true });
 }));
 
@@ -2263,6 +2856,10 @@ app.post('/api/block', auth, writeLimiter, ah(async (req, res) => {
   await db.run('DELETE FROM likes WHERE (from_user = ? AND to_user = ?) OR (from_user = ? AND to_user = ?)', [
     req.user.id, target, target, req.user.id,
   ]);
+  io.to(`user:${req.user.id}`).emit('likes:changed');
+  io.to(`user:${target}`).emit('likes:changed');
+  io.to(`user:${req.user.id}`).emit('matches:changed');
+  io.to(`user:${target}`).emit('matches:changed');
   res.json({ ok: true });
 }));
 
@@ -2379,6 +2976,65 @@ io.on('connection', async (socket) => {
     }
   });
 
+  socket.on('chat-room:join', async ({ roomId } = {}, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const id = Number.parseInt(roomId, 10);
+    if (!Number.isInteger(id) || id < 1) return reply({ error: 'Invalid room.' });
+    try {
+      const room = await db.get('SELECT id, name FROM chat_rooms WHERE id = ?', [id]);
+      if (!room) return reply({ error: 'Room not found.' });
+      for (const joined of socket.rooms) {
+        if (joined.startsWith('chat-room:') && joined !== `chat-room:${id}`) await socket.leave(joined);
+      }
+      await socket.join(`chat-room:${id}`);
+      const rows = await db.all(
+        `SELECT m.id, m.room_id, m.sender_id, m.text, m.created_at,
+           u.name AS sender_name, u.avatar_url AS sender_avatar_url
+         FROM chat_room_messages m JOIN users u ON u.id = m.sender_id
+         WHERE m.room_id = ? ORDER BY m.id DESC LIMIT 60`,
+        [id]
+      );
+      const messages = rows.reverse().map((message) => ({ ...message, created_at: isoTime(message.created_at) }));
+      reply({ ok: true, room, messages });
+    } catch (error) {
+      console.error('chat room join failed:', error.message);
+      reply({ error: 'Could not join this room.' });
+    }
+  });
+
+  socket.on('chat-room:leave', ({ roomId } = {}) => {
+    const id = Number.parseInt(roomId, 10);
+    if (Number.isInteger(id) && id > 0) socket.leave(`chat-room:${id}`);
+  });
+
+  socket.on('chat-room:send', async ({ roomId, text } = {}, ack) => {
+    const reply = typeof ack === 'function' ? ack : () => {};
+    const id = Number.parseInt(roomId, 10);
+    const messageText = String(text || '').trim();
+    const socketRoom = `chat-room:${id}`;
+    if (!Number.isInteger(id) || id < 1 || !messageText || messageText.length > 2000) {
+      return reply({ error: 'Room messages must contain between 1 and 2,000 characters.' });
+    }
+    if (!socket.rooms.has(socketRoom)) return reply({ error: 'Join the room before sending a message.' });
+    if (!messageAllowed(socket.user.id)) return reply({ error: 'Too many messages — slow down and try again shortly.' });
+    try {
+      const inserted = await db.run('INSERT INTO chat_room_messages (room_id, sender_id, text) VALUES (?, ?, ?)', [id, socket.user.id, messageText]);
+      const message = await db.get(
+        `SELECT m.id, m.room_id, m.sender_id, m.text, m.created_at,
+           u.name AS sender_name, u.avatar_url AS sender_avatar_url
+         FROM chat_room_messages m JOIN users u ON u.id = m.sender_id
+         WHERE m.id = ?`,
+        [inserted.lastInsertRowid]
+      );
+      const payload = { ...message, created_at: isoTime(message.created_at) };
+      io.to(socketRoom).emit('chat-room:message', payload);
+      reply({ ok: true, id: payload.id });
+    } catch (error) {
+      console.error('chat room message failed:', error.message);
+      reply({ error: 'Message could not be sent.' });
+    }
+  });
+
   socket.on('message:send', async ({ toUserId, text } = {}, ack) => {
     const reply = typeof ack === 'function' ? ack : () => {};
     const t = (text || '').trim();
@@ -2393,6 +3049,7 @@ io.on('connection', async (socket) => {
       socket.emit('message:new', { ...payload, conversationWith: targetId });
       void deliverUserNotification(targetId, 'message', { type: 'message', title: 'New message', body: 'You have a new message on KRAVE.', url: '/?tab=matches' });
       reply({ ok: true, is_match: result.matched, unmatched_messages: result.quota });
+      void queueAiReply(targetId, socket.user.id);
     } catch (e) {
       console.error('socket message failed:', e.message);
       reply({ error: 'Message could not be sent' });
@@ -2414,7 +3071,8 @@ io.on('connection', async (socket) => {
         );
         const target = await db.get('SELECT is_hidden_from_discover FROM users WHERE id = ?', [targetId]);
         if (!prior || !target) return;
-        if ((await unmatchedMessageQuota(socket.user.id)).remaining <= 0) return;
+        const quota = await unmatchedMessageQuota(socket.user.id);
+        if (!quota.unlimited && quota.remaining <= 0) return;
       }
     } catch { return; }
     io.to(`user:${toUserId}`).emit('typing', { fromUserId: socket.user.id, isTyping: !!isTyping });
@@ -2464,6 +3122,7 @@ async function start() {
     await db.migrate();
     console.log('Postgres schema ready');
   }
+  await ensureDefaultChatRoom();
   if (storage.driver === 'r2') {
     const legacy = await db.all("SELECT url FROM photos WHERE url LIKE '/uploads/%' UNION SELECT avatar_url AS url FROM users WHERE avatar_url LIKE '/uploads/%'");
     let migrated = 0;

@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS users (
   ban_until TEXT,
   ban_reason TEXT,
   ban_set_by INTEGER,
+  is_ai INTEGER NOT NULL DEFAULT 0,
+  allow_ai_profiles INTEGER NOT NULL DEFAULT 0,
+  ai_operator_notes TEXT DEFAULT '',
+  ai_reply_instructions TEXT DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -77,6 +81,16 @@ CREATE TABLE IF NOT EXISTS private_photos (
   UNIQUE(user_id, slot)
 );
 CREATE INDEX IF NOT EXISTS idx_private_photos_user ON private_photos(user_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_agent_images (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  storage_key TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL CHECK(category IN ('normal', 'explicit')),
+  description TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_agent_images_user_category ON ai_agent_images(user_id, category, id);
 CREATE TABLE IF NOT EXISTS likes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -94,6 +108,34 @@ CREATE TABLE IF NOT EXISTS messages (
   read INTEGER DEFAULT 0,
   is_unmatched INTEGER NOT NULL DEFAULT 0,
   image_key TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_rooms (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_rooms_created ON chat_rooms(created_at, id);
+CREATE TABLE IF NOT EXISTS chat_room_messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  room_id INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_chat_room_messages_room_id ON chat_room_messages(room_id, id);
+CREATE TABLE IF NOT EXISTS message_hides (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  PRIMARY KEY(user_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_hides_message ON message_hides(message_id, user_id);
+CREATE TABLE IF NOT EXISTS conversation_clears (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  other_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cleared_through_id BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, other_user_id),
+  CHECK(user_id <> other_user_id)
 );
 CREATE TABLE IF NOT EXISTS blocks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -192,6 +234,10 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
 );
 `);
 
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_settings (
+    setting_key TEXT PRIMARY KEY,
+    setting_value TEXT NOT NULL
+  )`);
   const cols = db.prepare('PRAGMA table_info(users)').all().map((c) => c.name);
   if (!cols.includes('email_verified_at')) db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
   if (!cols.includes('show_me')) db.exec("ALTER TABLE users ADD COLUMN show_me TEXT DEFAULT 'everyone'");
@@ -199,6 +245,10 @@ CREATE TABLE IF NOT EXISTS webauthn_challenges (
   if (!cols.includes('legal_accepted_at')) db.exec('ALTER TABLE users ADD COLUMN legal_accepted_at TEXT');
   if (!cols.includes('last_active')) db.exec('ALTER TABLE users ADD COLUMN last_active TEXT');
   if (!cols.includes('is_admin')) db.exec('ALTER TABLE users ADD COLUMN is_admin INTEGER DEFAULT 0');
+  if (!cols.includes('is_ai')) db.exec('ALTER TABLE users ADD COLUMN is_ai INTEGER NOT NULL DEFAULT 0');
+  if (!cols.includes('allow_ai_profiles')) db.exec('ALTER TABLE users ADD COLUMN allow_ai_profiles INTEGER NOT NULL DEFAULT 0');
+  if (!cols.includes('ai_operator_notes')) db.exec("ALTER TABLE users ADD COLUMN ai_operator_notes TEXT DEFAULT ''");
+  if (!cols.includes('ai_reply_instructions')) db.exec("ALTER TABLE users ADD COLUMN ai_reply_instructions TEXT DEFAULT ''");
   if (!cols.includes('is_banned')) db.exec('ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0');
   if (!cols.includes('google_sub')) db.exec('ALTER TABLE users ADD COLUMN google_sub TEXT');
   if (!cols.includes('session_version')) db.exec('ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 1');
@@ -248,6 +298,7 @@ function createPostgres() {
   const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+    options: '-c timezone=Australia/Melbourne',
     max: parseInt(process.env.DATABASE_POOL_MAX || '10', 10),
   });
 
@@ -277,9 +328,10 @@ function createPostgres() {
     async get(sql, params = []) { const r = await q(sql, params); return r.rows[0]; },
     async all(sql, params = []) { const r = await q(sql, params); return r.rows; },
     async run(sql, params = []) {
-      // append RETURNING id for inserts so lastInsertRowid keeps working
+      // RETURNING * works for both id-backed tables and composite/alternate
+      // primary-key tables; only expose an id when the inserted row has one.
       const isInsert = /^\s*INSERT/i.test(sql) && !/RETURNING/i.test(sql);
-      const r = await q(isInsert ? sql + ' RETURNING id' : sql, params);
+      const r = await q(isInsert ? sql + ' RETURNING *' : sql, params);
       return { changes: r.rowCount, lastInsertRowid: r.rows[0] ? r.rows[0].id : undefined };
     },
     async exec(sql) { await pool.query(sql); },
@@ -315,6 +367,10 @@ CREATE TABLE IF NOT EXISTS users (
   ban_until TIMESTAMPTZ,
   ban_reason TEXT,
   ban_set_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  is_ai INTEGER NOT NULL DEFAULT 0,
+  allow_ai_profiles INTEGER NOT NULL DEFAULT 0,
+  ai_operator_notes TEXT DEFAULT '',
+  ai_reply_instructions TEXT DEFAULT '',
   created_at TIMESTAMPTZ DEFAULT now()
 );
 CREATE TABLE IF NOT EXISTS photos (
@@ -334,6 +390,16 @@ CREATE TABLE IF NOT EXISTS private_photos (
   UNIQUE(user_id, slot)
 );
 CREATE INDEX IF NOT EXISTS idx_private_photos_user ON private_photos(user_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_agent_images (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  storage_key TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL CHECK(category IN ('normal', 'explicit')),
+  description TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_agent_images_user_category ON ai_agent_images(user_id, category, id);
 CREATE TABLE IF NOT EXISTS likes (
   id SERIAL PRIMARY KEY,
   from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -351,6 +417,35 @@ CREATE TABLE IF NOT EXISTS messages (
   read INTEGER DEFAULT 0,
   is_unmatched INTEGER NOT NULL DEFAULT 0,
   image_key TEXT
+);
+CREATE TABLE IF NOT EXISTS chat_rooms (
+  id SERIAL PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_rooms_name_lower ON chat_rooms(LOWER(name));
+CREATE INDEX IF NOT EXISTS idx_chat_rooms_created ON chat_rooms(created_at, id);
+CREATE TABLE IF NOT EXISTS chat_room_messages (
+  id SERIAL PRIMARY KEY,
+  room_id INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
+  sender_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_chat_room_messages_room_id ON chat_room_messages(room_id, id);
+CREATE TABLE IF NOT EXISTS message_hides (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  PRIMARY KEY(user_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_message_hides_message ON message_hides(message_id, user_id);
+CREATE TABLE IF NOT EXISTS conversation_clears (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  other_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  cleared_through_id BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY(user_id, other_user_id),
+  CHECK(user_id <> other_user_id)
 );
 CREATE TABLE IF NOT EXISTS blocks (
   id SERIAL PRIMARY KEY,
@@ -465,8 +560,16 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_version TEXT DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_until TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_reason TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS ban_set_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_ai INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS allow_ai_profiles INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_operator_notes TEXT DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_reply_instructions TEXT DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub) WHERE google_sub IS NOT NULL;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS resolved INTEGER DEFAULT 0;
+CREATE TABLE IF NOT EXISTS ai_settings (
+  setting_key TEXT PRIMARY KEY,
+  setting_value TEXT NOT NULL
+);
 `);
     },
   };

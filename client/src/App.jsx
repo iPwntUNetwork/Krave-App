@@ -64,6 +64,15 @@ function fmtTime(iso) {
   return new Date(iso.replace(' ', 'T')).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
+function formatGender(gender) {
+  const value = String(gender || '').trim();
+  if (!value) return '';
+  const normalized = value.toLowerCase();
+  if (normalized === 'female' || normalized === 'male') return normalized[0].toUpperCase() + normalized.slice(1);
+  if (normalized === 'nonbinary' || normalized === 'non-binary') return 'Non-binary';
+  return value;
+}
+
 // Photo carousel with tap-left/tap-right navigation and progress dots
 function PhotoCarousel({ photos, name, className = '', onTap, privateStartIndex = -1 }) {
   const [idx, setIdx] = useState(0);
@@ -134,7 +143,7 @@ function timeLeft(iso) {
 }
 
 // ---------------- Legal ----------------
-const LEGAL_VERSION = '2026-12-13.2';
+const LEGAL_VERSION = '2026-12-13.5';
 const LEGAL = {
   terms: {
     title: 'Terms of Service',
@@ -152,10 +161,10 @@ const LEGAL = {
     title: 'Privacy Policy',
     sections: [
       { heading: '1. Who handles your information', text: 'KRAVE App operates KRAVE and is responsible for the personal information described here. This policy explains what the app collects, why it is used, and the choices available to you.' },
-      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes and messages. When you host or watch a live broadcast, your live audio/video is transmitted in real time by our live-streaming provider; KRAVE does not record or store live broadcasts by default. We also keep notification preferences, reports, blocks, support requests, live-session metadata such as host, title, start/end times and broadcast safety consent, and account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys. Do not put sensitive information in your profile or support message.' },
+      { heading: '2. Information we collect', text: 'We collect account details such as your email, password hash, name and age; profile details such as gender, bio, interests and suburb; location coordinates if you provide them; profile photos; and information needed to operate matches, likes, direct messages, and public chat-room messages. Public chat-room messages are stored and can be read by members who join that room. When you host or watch a live broadcast, your live audio/video is transmitted in real time by our live-streaming provider; KRAVE does not record or store live broadcasts by default. We also keep notification preferences, reports, blocks, support requests, live-session metadata such as host, title, start/end times and broadcast safety consent, and account/session and security records. If you enable browser push, we store that device’s push subscription endpoint and encryption keys.' },
       { heading: '3. How we use it', text: 'We use information to create and secure your account, verify your email, show nearby profiles using suburb/distance, operate discovery, matching, chat and live broadcasts, respond to reports and support requests, prevent abuse, enforce the Terms, and send account-verification and password-reset emails. If you opt in, we use your notification preferences and push subscription to send generic alerts for messages, matches and (for admins) safety reports by selected channels. Email alert content does not include message text. You can hide your profile from new Discover and Search listings in Profile; existing matches and chats remain available. Your precise coordinates are used for distance calculations and are not shown as an exact address to other members; your chosen suburb and approximate distance may be visible.' },
-      { heading: '4. Photos and visibility', text: 'Public profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve those public images. Private photos and chat attachments are stored in a separate non-public object-storage bucket and delivered through KRAVE’s authenticated endpoints: private photos are available to the owner and current mutual matches, while a chat image is available only to the conversation participants and is blocked if either participant blocks the other. Removing private content deletes its stored object; public profile-photo caches may take up to about an hour to expire. An authorized viewer may still capture or save an image.' },
-      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, LiveKit to transmit live audio/video and process connection/session data needed for delivery, Resend for account-verification, password-reset, and optional notification emails, and browser push services (such as the provider for your browser/device) when you opt in. KRAVE does not record or store broadcasts by default. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
+      { heading: '4. Photos and visibility', text: 'Public profile images are stored in Cloudflare R2 and delivered through the public images.kraveapp.date domain; anyone with an image URL may be able to retrieve those public images. Private photos and chat attachments are stored in a separate non-public object-storage bucket and delivered through KRAVE’s authenticated endpoints: private photos are available to the owner and current mutual matches, while a chat image is available only to the conversation participants and is blocked if either participant blocks the other. Public chat-room messages are stored and visible to members who join that room. Removing private content deletes its stored object; public profile-photo caches may take up to about an hour to expire. An authorized viewer may still capture or save an image.' },
+      { heading: '5. Service providers and sharing', text: 'We do not sell personal information. We use service providers to run the app, including VPS hosting and PostgreSQL, Cloudflare R2/CDN for images, LiveKit to transmit live audio/video and process connection/session data needed for delivery, Resend for account-verification, password-reset, and optional notification emails; browser push services (such as the provider for your browser/device) when you opt in. KRAVE does not record or store broadcasts by default. Location lookups may be sent to OpenStreetMap Nominatim. Providers process information needed to deliver their service. We may disclose information where required by law or reasonably necessary to protect users, investigate abuse, or secure KRAVE.' },
       { heading: '6. Retention and your choices', text: 'You may edit profile details or delete your account from Profile. You can change in-app, push, and email notification preferences there; push can be disabled per device, and push services may also need to be disabled in your device/browser settings. Account deletion removes the account and associated profile, photos, likes, messages, notification preferences, push subscriptions, and notification logs from active KRAVE storage, subject to backup retention and information we need to retain for safety, dispute resolution or legal obligations. Reports and support requests are kept in the admin inbox until deleted or otherwise required for legitimate safety or record-keeping purposes.' },
 
       { heading: '7. Security and contact', text: 'We use access controls and security measures intended to protect information, but no online service can guarantee absolute security. To request access, correction, deletion, or ask a privacy question, use the Contact & Privacy Requests page at /support. KRAVE App will review and respond to requests; please do not send passwords or identity documents through the form.' },
@@ -189,6 +198,7 @@ function LegalScreen({ kind, onBack, publicPage = false }) {
             <a href="/">KRAVE App</a>
             <a href="/terms">Terms of Service</a>
             <a href="/privacy">Privacy Policy</a>
+            <a href="/faq">FAQ</a>
             <a href="/support">Contact &amp; privacy requests</a>
           </nav>
         ) : <button className="btn-ghost" onClick={onBack}>← Back</button>}
@@ -201,6 +211,112 @@ function LegalScreen({ kind, onBack, publicPage = false }) {
         ))}
       </div>
     </div>
+  );
+}
+
+function FAQPage() {
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = 'FAQ | KRAVE App';
+    return () => { document.title = previousTitle; };
+  }, []);
+
+  const questions = [
+    {
+      question: 'How do I install KRAVE as an app?',
+      answer: <><p>KRAVE can be added to your device’s home screen for an app-like experience. You need an internet connection and a supported browser.</p><ul><li><strong>iPhone or iPad:</strong> Open KRAVE in Safari, tap the Share button, choose <em>Add to Home Screen</em>, then tap <em>Add</em>.</li><li><strong>Android:</strong> Open KRAVE in Chrome, tap the three-dot menu, then choose <em>Install app</em> or <em>Add to Home screen</em>.</li><li><strong>Computer:</strong> In Chrome or Edge, use the install icon in the address bar if shown, or open the browser menu and choose <em>Install KRAVE</em>.</li></ul><p>Menu wording can vary by browser and device. If you do not see an install option, update your browser or use the browser’s <em>Add to Home Screen</em> option where available.</p></>,
+    },
+    {
+      question: 'Who can use KRAVE?',
+      answer: <p>KRAVE is for adults aged 18 and over. You must be at least 18 to create or use an account.</p>,
+    },
+    {
+      question: 'How do matching and messages work?',
+      answer: <p>You can discover profiles and like people. When you both like each other, you match and can chat without the unmatched message limit. Before a match, members can send up to three messages per person in a rolling 24-hour period.</p>,
+    },
+    {
+      question: 'How do I report or block someone?',
+      answer: <p>Open the person’s profile or conversation and use its safety options to report or block them. Blocking severs the match and conversation. For urgent danger, contact local emergency services.</p>,
+    },
+    {
+      question: 'How do chat rooms work?',
+      answer: <p>Join a public room or create your own. Messages are stored and can be read by members who join the room. Please do not share information in a room that you only intend for one person to see.</p>,
+    },
+    {
+      question: 'I need help with my account or a privacy request. What should I do?',
+      answer: <p>Use the <a href="/support">Contact &amp; Privacy Requests</a> form. Never include your password, payment details, or intimate images.</p>,
+    },
+  ];
+
+  return (
+    <main className="faq-screen">
+      <article className="faq-card">
+        <nav className="faq-nav" aria-label="KRAVE navigation">
+          <a href="/" className="faq-brand">KRAVE<span>.</span></a>
+          <a href="/">Home / Sign in</a>
+        </nav>
+        <p className="faq-eyebrow">HELP &amp; ANSWERS</p>
+        <h1>Frequently asked questions</h1>
+        <p className="faq-intro">Quick answers to common questions about using KRAVE.</p>
+        <div className="faq-list">
+          {questions.map(({ question, answer }) => (
+            <details className="faq-item" key={question}>
+              <summary>{question}</summary>
+              <div className="faq-answer">{answer}</div>
+            </details>
+          ))}
+        </div>
+        <p className="faq-contact">Still need help? <a href="/support">Contact KRAVE support</a>.</p>
+        <footer className="faq-footer"><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/support">Contact &amp; privacy requests</a><span>18+ only</span></footer>
+      </article>
+    </main>
+  );
+}
+
+function LaunchAnnouncement() {
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = 'KRAVE launch is here! | KRAVE App';
+    return () => { document.title = previousTitle; };
+  }, []);
+
+  return (
+    <main className="launch-announcement-screen">
+      <article className="launch-announcement-card">
+        <nav className="launch-announcement-nav" aria-label="KRAVE announcement navigation">
+          <a href="/" className="launch-announcement-brand">KRAVE<span>.</span></a>
+          <a href="/">← Home</a>
+        </nav>
+        <p className="launch-announcement-eyebrow">ANNOUNCEMENT · 18 DECEMBER 2026</p>
+        <h1>KRAVE launch is here!</h1>
+        <p className="launch-announcement-lead">We opened KRAVE to the public on 18 December 2026, alongside the closure of Skout.com.</p>
+        <p>We’re building a new place for the nightlife and party community to keep connecting. KRAVE brings together familiar ways to discover people, match, chat, and join live streams. We’d love your feedback during pre-launch—send ideas, questions, and reports through the in-app Support page. We’ll keep improving the site and adding features over the coming weeks.</p>
+
+        <section className="launch-announcement-section">
+          <h2>Free to join</h2>
+          <p>KRAVE is free to use at launch. As the community grows, we plan to introduce optional premium features.</p>
+        </section>
+        <section className="launch-announcement-section">
+          <h2>No ads for our first six months</h2>
+          <p>We guarantee an ad-free experience through 18 June 2027. After that, occasional ads may be introduced to help cover infrastructure costs. If that changes, we’ll let members know.</p>
+        </section>
+        <section className="launch-announcement-section">
+          <h2>How KRAVE handles your information</h2>
+          <p>KRAVE stores account, profile, matching, chat, and safety-related information on its hosted application service and PostgreSQL database. Profile and private images are stored with Cloudflare R2. LiveKit delivers live audio and video; KRAVE does not record or store broadcasts by default. We also use Resend for account and email notifications, and browser push services if you opt in.</p>
+          <p>Your profile visibility depends on your settings. Private photos are intended for mutual matches, and chat content is intended for the conversation participants. Authorized KRAVE team members may access relevant information when needed to operate the service, respond to support requests, or handle safety reports. We do not sell personal information. As with any online service, people who can view content may still save or capture it.</p>
+          <p>Read more at <a href="/privacy">kraveapp.date/privacy</a>.</p>
+        </section>
+
+        <footer className="launch-announcement-footer">
+          <div><strong>KRAVE App</strong><span>Hookup, Party, Play!</span></div>
+          <div className="launch-announcement-actions">
+            <a className="launch-announcement-join" href="/">Join now</a>
+            <a href="https://youtube.com/shorts/fKsYc-CVYKo?si=vQ6lhLydmafUnv3F" target="_blank" rel="noreferrer">Watch the video ↗</a>
+          </div>
+          <small>18+ only.</small>
+        </footer>
+      </article>
+    </main>
   );
 }
 
@@ -642,6 +758,11 @@ function AuthScreen({ onAuth }) {
         </div>
       </div>
       <div className="landing">
+        <a className="home-announcement-link" href="/announcement/launch">
+          <span>ANNOUNCEMENT · 18 DECEMBER 2026</span>
+          <strong>KRAVE launch is here!</strong>
+          <span className="home-announcement-read">Read the announcement <b aria-hidden="true">→</b></span>
+        </a>
         <h1 className="landing-title">Good people.<br /><span className="text-gradient">Better nights.</span></h1>
         <p className="landing-sub">Meet your kind of people, find a spark, and make plans for tonight. Here for a hookup, a party, or seeing where the night goes? Start with a hello.</p>
         <div className="landing-points">
@@ -756,7 +877,7 @@ function AuthScreen({ onAuth }) {
             <p className="auth-note">Development preview · seeded profiles and messages</p>
           </>
         )}
-        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button> · <button className="link-btn" onClick={() => { window.history.pushState(null, '', '/support'); setView('support'); }}>Contact &amp; privacy requests</button></p>
+        <p className="auth-note">18+ only · <button className="link-btn" onClick={() => { setLegalKind('terms'); setView('legal'); }}>Terms</button> · <button className="link-btn" onClick={() => { setLegalKind('privacy'); setView('legal'); }}>Privacy</button> · <button className="link-btn" onClick={() => { setLegalKind('safety'); setView('legal'); }}>Safety</button> · <a className="link-btn" href="/faq">FAQ</a> · <button className="link-btn" onClick={() => { window.history.pushState(null, '', '/support'); setView('support'); }}>Contact &amp; privacy requests</button> · <a className="link-btn" href="https://github.com/iPwntUNetwork/Krave-App" target="_blank" rel="noreferrer">Source code</a></p>
       </div>
     </div>
   );
@@ -808,6 +929,7 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
   useEffect(() => { load(); }, [load]);
 
   const top = users[0];
+  const topGender = formatGender(top?.gender);
 
   const swipe = (type) => {
     if (!top || leaving) return;
@@ -935,6 +1057,7 @@ function DiscoverScreen({ me, onOpenProfile, onMatch }) {
                   {top.online && <span className="online-text">Active now · </span>}
                   {top.distance_km != null && <span className="distance">{top.distance_km} km away</span>}
                   {top.city && <span> · 📍 {top.city}</span>}
+                  {topGender && <span className="gender-pill">{topGender}</span>}
                 </div>
                 <button
                   className="card-safety"
@@ -1271,6 +1394,7 @@ function SearchScreen({ me, onOpenProfile }) {
 // ---------------- Public profile sheet (opened from search) ----------------
 function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatchedMessagesRemaining = 0 }) {
   const [idx, setIdx] = useState(0);
+  const displayGender = formatGender(user.gender);
   const publicPhotos = user.photos && user.photos.length ? user.photos : [];
   const privatePhotos = (user.private_photos || []).map((photo) => photo.url).filter(Boolean);
   const photos = [...publicPhotos, ...privatePhotos];
@@ -1293,8 +1417,9 @@ function ProfileSheet({ user, onClose, onLike, onPass, onMessage, busy, unmatche
             {user.online && <span className="online-text sheet-active"> · Active now</span>}
           </div>
           <div className="sheet-meta">
+            {displayGender && <span className="gender-pill">{displayGender}</span>}
             {user.distance_km != null && <span>{user.distance_km} km away</span>}
-            {user.city && <span> · 📍 {user.city}</span>}
+            {user.city && <span>📍 {user.city}</span>}
           </div>
           {user.bio && <p className="sheet-bio">{user.bio}</p>}
           {user.interests?.length > 0 && (
@@ -1396,28 +1521,11 @@ function SafetySheet({ user, onClose, onBlocked }) {
 }
 
 // ---------------- Likes (premium teaser) ----------------
-function LikesScreen({ onGoDiscover }) {
-  const [likeCount, setLikeCount] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-
-  const load = useCallback(async () => {
-    try {
-      const result = await api.likes();
-      setLikeCount(Math.max(0, Number(result?.count) || 0));
-    } catch (e) {
-      setError(e.message);
-    }
-    setLoading(false);
-  }, []);
-
-  useEffect(() => { load(); }, [load]);
-
-  if (loading) return <div className="empty">Loading…</div>;
+function LikesScreen({ onGoDiscover, incomingLikes = 0 }) {
+  const likeCount = Math.max(0, Number(incomingLikes) || 0);
   if (!likeCount) {
     return (
       <div className="empty">
-        {error && <div className="error">{error}</div>}
         <div className="empty-emoji">✧</div>
         <h3>No new interest yet</h3>
         <p>When someone likes your profile, you&rsquo;ll find them here.</p>
@@ -1429,7 +1537,6 @@ function LikesScreen({ onGoDiscover }) {
   return (
     <section className="likes-teaser" aria-labelledby="likes-teaser-title">
       <h2 className="screen-title" id="likes-teaser-title">Likes you</h2>
-      {error && <div className="error">{error}</div>}
       <p className="likes-teaser-count">You have <strong>{likeCount}</strong> {likeCount === 1 ? 'like' : 'likes'} waiting.</p>
       <div className="likes-teaser-grid" aria-hidden="true">
         {Array.from({ length: Math.min(likeCount, 3) }, (_, index) => (
@@ -1450,13 +1557,13 @@ function LikesScreen({ onGoDiscover }) {
 }
 
 // ---------------- Matches ----------------
-function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
+function MatchesScreen({ matches, onOpenChat, onOpenProfile, onDeleteConversation, isAdmin = false }) {
   if (!matches.length) {
     return (
       <div className="empty">
         <div className="empty-emoji">◌</div>
         <h3>No chats yet</h3>
-        <p>You get 3 free messages to unmatched people every rolling 24 hours. Chats and mutual matches will show up here.</p>
+        <p>{isAdmin ? 'Admin accounts can message unmatched members without the daily allowance. Chats and mutual matches will show up here.' : 'You get 3 free messages to unmatched people every rolling 24 hours. Chats and mutual matches will show up here.'}</p>
       </div>
     );
   }
@@ -1483,6 +1590,7 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
             {m.last_message && <span className="match-time">{timeAgo(m.last_message.created_at)}</span>}
             {m.unread > 0 && <span className="badge">{m.unread}</span>}
             <button className="match-profile-link" onClick={() => onOpenProfile(m, m.is_match ? 'match' : 'nearby')}>Profile</button>
+            <button className="match-delete" onClick={() => onDeleteConversation?.(m.id, m.name)}>Delete</button>
           </div>
         </div>
       ))}
@@ -1490,13 +1598,163 @@ function MatchesScreen({ matches, onOpenChat, onOpenProfile }) {
   );
 }
 
+// ---------------- Public chat rooms ----------------
+function ChatRoomsScreen({ socket, me }) {
+  const [rooms, setRooms] = useState([]);
+  const [selectedRoom, setSelectedRoom] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [roomName, setRoomName] = useState('');
+  const [text, setText] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [creating, setCreating] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState('');
+  const bottomRef = useRef(null);
+
+  const loadRooms = async () => {
+    try { setRooms(await api.chatRooms()); }
+    catch (err) { setError(err.message || 'Could not load chat rooms.'); }
+    finally { setLoading(false); }
+  };
+
+  useEffect(() => { loadRooms(); }, []);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const refresh = () => loadRooms();
+    socket.on('chat-rooms:changed', refresh);
+    return () => socket.off('chat-rooms:changed', refresh);
+  }, [socket]);
+
+  useEffect(() => {
+    if (!socket) return undefined;
+    const receive = (message) => {
+      if (Number(message.room_id) !== Number(selectedRoom?.id)) return;
+      setMessages((current) => current.some((item) => Number(item.id) === Number(message.id))
+        ? current
+        : [...current, message]);
+    };
+    socket.on('chat-room:message', receive);
+    return () => socket.off('chat-room:message', receive);
+  }, [socket, selectedRoom?.id]);
+
+  useEffect(() => {
+    if (!socket || !selectedRoom) return undefined;
+    const roomId = selectedRoom.id;
+    let active = true;
+    setMessages([]);
+    setError('');
+    const join = () => socket.emit('chat-room:join', { roomId }, (result) => {
+      if (!active) return;
+      if (!result?.ok) {
+        setError(result?.error || 'Could not join this room.');
+        return;
+      }
+      setMessages((current) => {
+        const combined = new Map(result.messages.map((message) => [Number(message.id), message]));
+        current.forEach((message) => combined.set(Number(message.id), message));
+        return [...combined.values()].sort((a, b) => Number(a.id) - Number(b.id));
+      });
+    });
+    socket.on('connect', join);
+    if (socket.connected) join();
+    return () => {
+      active = false;
+      socket.off('connect', join);
+      if (socket.connected) socket.emit('chat-room:leave', { roomId });
+    };
+  }, [socket, selectedRoom?.id]);
+
+  useEffect(() => { bottomRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [messages]);
+
+  const createRoom = async (event) => {
+    event.preventDefault();
+    const name = roomName.trim();
+    if (!name || creating) return;
+    setCreating(true);
+    setError('');
+    try {
+      const created = await api.createChatRoom(name);
+      setRooms((current) => [...current, { ...created, creator_name: me?.name || 'You', message_count: 0 }]);
+      setRoomName('');
+      setSelectedRoom(created);
+    } catch (err) { setError(err.message || 'Could not create this room.'); }
+    finally { setCreating(false); }
+  };
+
+  const sendMessage = (event) => {
+    event.preventDefault();
+    const value = text.trim();
+    if (!value || !selectedRoom || !socket || sending) return;
+    setSending(true);
+    setError('');
+    socket.emit('chat-room:send', { roomId: selectedRoom.id, text: value }, (result) => {
+      setSending(false);
+      if (result?.error) setError(result.error);
+      else setText('');
+    });
+  };
+
+  if (selectedRoom) {
+    return (
+      <section className="chat-rooms-screen">
+        <div className="room-chat-header">
+          <button type="button" className="btn-ghost" onClick={() => setSelectedRoom(null)}>← Rooms</button>
+          <div><h2>{selectedRoom.name}</h2><p>Public room · anyone can join</p></div>
+        </div>
+        {error && <p className="room-error" role="alert">{error}</p>}
+        <div className="room-messages" aria-live="polite">
+          {messages.length === 0 && <p className="room-empty">You’re in. Say hello to get the conversation started.</p>}
+          {messages.map((message) => {
+            const own = Number(message.sender_id) === Number(me?.id);
+            return (
+              <article className={`room-message${own ? ' own' : ''}`} key={message.id}>
+                <div className="room-message-meta"><strong>{own ? 'You' : message.sender_name}</strong><time dateTime={message.created_at}>{new Date(message.created_at).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit', timeZone: 'Australia/Melbourne' })}</time></div>
+                <p>{message.text}</p>
+              </article>
+            );
+          })}
+          <div ref={bottomRef} />
+        </div>
+        <form className="room-composer" onSubmit={sendMessage}>
+          <input value={text} onChange={(event) => setText(event.target.value)} maxLength={2000} placeholder={`Message ${selectedRoom.name}…`} aria-label="Room message" />
+          <button className="btn-primary" disabled={!text.trim() || sending || !socket}>{sending ? 'Sending…' : 'Send'}</button>
+        </form>
+      </section>
+    );
+  }
+
+  return (
+    <section className="chat-rooms-screen">
+      <h2 className="screen-title">Chat rooms</h2>
+      <p className="rooms-intro">Join a public room and chat live with whoever’s there.</p>
+      {error && <p className="room-error" role="alert">{error}</p>}
+      <form className="room-create-form" onSubmit={createRoom}>
+        <label htmlFor="new-chat-room">Create a room</label>
+        <div><input id="new-chat-room" value={roomName} onChange={(event) => setRoomName(event.target.value)} maxLength={40} minLength={2} placeholder="Give your room a name" /><button className="btn-primary" disabled={creating || roomName.trim().length < 2}>{creating ? 'Creating…' : 'Create'}</button></div>
+        <small>Room names are public. You can create up to 10 rooms.</small>
+      </form>
+      <div className="chat-room-list">
+        {loading ? <p className="room-empty">Loading rooms…</p> : rooms.length === 0 ? <p className="room-empty">No rooms yet. Create one to get started.</p> : rooms.map((room) => (
+          <button type="button" className="chat-room-card" key={room.id} onClick={() => { setError(''); setSelectedRoom(room); }}>
+            <span className="chat-room-icon" aria-hidden="true">#</span>
+            <span className="chat-room-copy"><strong>{room.name}</strong><small>Created by {room.creator_name || 'KRAVE'} · {room.message_count || 0} messages</small></span>
+            <span className="chat-room-join">Join →</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 // ---------------- Chat ----------------
-function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
+function ChatScreen({ userId, socket, me, onBack, onQuotaChange, onOpenProfile, onDeleteConversation }) {
   const [data, setData] = useState({ user: null, messages: [], is_match: false, unmatched_messages: { remaining: me?.unmatched_messages_remaining ?? 3 } });
   const [text, setText] = useState('');
   const [typing, setTyping] = useState(false);
   const [safety, setSafety] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
+  const [deletingMessageId, setDeletingMessageId] = useState(null);
   const [imageStorageEnabled, setImageStorageEnabled] = useState(false);
   const imageInputRef = useRef(null);
   const bottomRef = useRef(null);
@@ -1506,40 +1764,71 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
     getRuntimeConfig().then((config) => setImageStorageEnabled(config.privateMediaEnabled === true));
   }, []);
 
-  useEffect(() => {
-    api.conversation(userId).then((conversation) => {
+  const refreshConversation = useCallback(async () => {
+    try {
+      const conversation = await api.conversation(userId);
       setData(conversation);
       onQuotaChange?.({ unmatched_messages_remaining: conversation.unmatched_messages?.remaining });
-    }).catch(() => {});
+    } catch { /* keep the current conversation if a refresh fails */ }
   }, [userId, onQuotaChange]);
+
+  useEffect(() => { refreshConversation(); }, [refreshConversation]);
 
   useEffect(() => {
     if (!socket) return;
     const onMsg = (msg) => {
       if (msg.conversationWith === userId || msg.sender_id === userId || msg.receiver_id === userId) {
-        setData((d) => ({ ...d, messages: [...d.messages, msg] }));
+        setData((d) => d.messages.some((message) => Number(message.id) === Number(msg.id))
+          ? d
+          : { ...d, messages: [...d.messages, msg] });
       }
     };
     const onTyping = ({ fromUserId, isTyping }) => {
       if (fromUserId === userId) setTyping(isTyping);
     };
+    const onDeleted = ({ messageId, conversationWith }) => {
+      if (Number(conversationWith) === Number(userId)) {
+        setData((d) => ({ ...d, messages: d.messages.filter((message) => Number(message.id) !== Number(messageId)) }));
+      }
+    };
+    const onCleared = ({ otherUserId }) => {
+      if (Number(otherUserId) === Number(userId)) setData((d) => ({ ...d, messages: [] }));
+    };
     socket.on('message:new', onMsg);
+    socket.on('connect', refreshConversation);
     socket.on('typing', onTyping);
+    socket.on('message:deleted', onDeleted);
+    socket.on('conversation:cleared', onCleared);
     return () => {
       socket.off('message:new', onMsg);
+      socket.off('connect', refreshConversation);
       socket.off('typing', onTyping);
+      socket.off('message:deleted', onDeleted);
+      socket.off('conversation:cleared', onCleared);
     };
-  }, [socket, userId]);
+  }, [socket, userId, refreshConversation]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [data.messages, typing]);
 
-  const canSend = data.is_match || (data.unmatched_messages?.remaining ?? 0) > 0;
+  const canSend = me?.is_admin || data.is_match || (data.unmatched_messages?.remaining ?? 0) > 0;
   const updateQuota = (quota) => {
     if (!quota || !Number.isFinite(quota.remaining)) return;
     setData((d) => ({ ...d, unmatched_messages: quota }));
     onQuotaChange?.({ unmatched_messages_remaining: quota.remaining, unmatched_messages_reset_at: quota.resetAt });
+  };
+  const deleteMessage = async (message) => {
+    if (!window.confirm('Remove this message from your inbox? The other person will still have their copy.')) return;
+    setDeletingMessageId(message.id);
+    try {
+      await api.deleteMessage(userId, message.id);
+      setData((d) => ({ ...d, messages: d.messages.filter((item) => Number(item.id) !== Number(message.id)) }));
+    } catch (error) {
+      alert(error.message || 'Could not delete this message.');
+    } finally {
+      setDeletingMessageId(null);
+    }
   };
   const send = async () => {
     const t = text.trim();
@@ -1548,7 +1837,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
     if (!socket?.connected) {
       try {
         const sent = await api.sendMessage(userId, t);
-        setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent] }));
+        setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent, ...(sent.ai_reply ? [sent.ai_reply] : [])] }));
         updateQuota(sent.unmatched_messages);
       } catch (err) {
         setText(t);
@@ -1577,7 +1866,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
       const dataUrl = await fileToDataUrl(file);
       const sent = await api.sendImageMessage(userId, dataUrl, text.trim());
       setText('');
-      setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent] }));
+      setData((d) => ({ ...d, is_match: sent.is_match, messages: [...d.messages, sent, ...(sent.ai_reply ? [sent.ai_reply] : [])] }));
       updateQuota(sent.unmatched_messages);
     } catch (err) {
       if (err.data?.unmatched_messages) updateQuota(err.data.unmatched_messages);
@@ -1602,11 +1891,12 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
           <>
             <Avatar user={other} size={40} />
             <div className="chat-header-info">
-              <div className="chat-header-name">{other.name}, {other.age}</div>
+              <button type="button" className="chat-header-name chat-header-profile-link" onClick={() => onOpenProfile?.(other, 'chat')} aria-label={`View ${other.name}'s profile`}>{other.name}, {other.age}</button>
               <div className="chat-header-sub">
-                {typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : 'Intro chat · 3 free unmatched messages per 24 hours'}
+                {typing ? 'typing…' : data.is_match ? (other.online ? 'Active now · unlimited chat' : `${other.city || 'Matched'} · unlimited chat`) : me?.is_admin ? 'Admin · unlimited messaging' : 'Intro chat · 3 free unmatched messages per 24 hours'}
               </div>
             </div>
+            <button type="button" className="chat-delete" onClick={() => onDeleteConversation?.(userId, other.name)} aria-label={`Delete conversation with ${other.name}`} title="Delete conversation">Delete</button>
             <button className="safety-btn" onClick={() => setSafety(true)} aria-label="Safety options">⋮</button>
           </>
         )}
@@ -1624,6 +1914,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
             <div className="bubble">
               {m.image_url && <ProtectedImage className="chat-image" src={m.image_url} alt="Image sent in chat" loading="lazy" />}
               {m.text && <div className="bubble-caption">{m.text}</div>}
+              <button type="button" className="message-delete" onClick={() => deleteMessage(m)} disabled={deletingMessageId === m.id} aria-label="Delete message from your inbox" title="Delete message from your inbox">×</button>
               <div className="bubble-time">{fmtTime(m.created_at)}</div>
             </div>
           </div>
@@ -1631,7 +1922,7 @@ function ChatScreen({ userId, socket, me, onBack, onQuotaChange }) {
         {typing && <div className="typing-dots"><span /><span /><span /></div>}
         <div ref={bottomRef} />
       </div>
-      {!data.is_match && (
+      {!data.is_match && !me?.is_admin && (
         <div className={`message-quota-note ${canSend ? '' : 'exhausted'}`}>
           {canSend
             ? `${data.unmatched_messages?.remaining} free unmatched message${data.unmatched_messages?.remaining === 1 ? '' : 's'} left in your rolling 24-hour allowance.`
@@ -1663,6 +1954,7 @@ function decodeVapidKey(base64String) {
 
 function NotificationSettings({ onPreferencesChange }) {
   const [config, setConfig] = useState(null);
+  const [configLoadError, setConfigLoadError] = useState(false);
   const [preferences, setPreferences] = useState({ inApp: true, email: false });
   const [emailAvailable, setEmailAvailable] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
@@ -1675,15 +1967,29 @@ function NotificationSettings({ onPreferencesChange }) {
 
   useEffect(() => {
     let alive = true;
-    Promise.all([api.notificationPreferences(), api.pushConfig()]).then(async ([prefs, nextConfig]) => {
+    // Keep push availability independent from preferences and service-worker
+    // status: a failure in either must not make configured VAPID look disabled.
+    api.pushConfig().then((nextConfig) => {
+      if (alive) {
+        setConfig(nextConfig);
+        setConfigLoadError(false);
+      }
+    }).catch(() => {
+      if (alive) {
+        setConfig(null);
+        setConfigLoadError(true);
+      }
+    });
+    api.notificationPreferences().then(async (prefs) => {
       if (!alive) return;
       setPreferences({ inApp: prefs.inApp, email: prefs.email });
       setEmailAvailable(prefs.emailAvailable);
-      setConfig(nextConfig);
       const registration = supported ? await navigator.serviceWorker.ready.catch(() => null) : null;
-      const subscription = await registration?.pushManager?.getSubscription();
+      const subscription = registration?.pushManager
+        ? await registration.pushManager.getSubscription().catch(() => null)
+        : null;
       if (alive) setSubscribed(Boolean(subscription) && Boolean(prefs.push) && Boolean(prefs.pushSubscribed));
-    }).catch(() => { if (alive) setConfig({ enabled: false }); });
+    }).catch(() => {});
     return () => { alive = false; };
   }, [supported]);
 
@@ -1707,7 +2013,9 @@ function NotificationSettings({ onPreferencesChange }) {
     setMessage('');
     try {
       if (!supported) throw new Error('Push notifications are not supported by this browser.');
-      if (!config?.enabled || !config.publicKey) throw new Error('Browser push is not configured on the KRAVE server yet.');
+      if (configLoadError) throw new Error('Could not check push setup. Reload KRAVE and try again.');
+      if (!config) throw new Error('Checking push setup. Please try again in a moment.');
+      if (!config.enabled || !config.publicKey) throw new Error('Browser push is not configured on the KRAVE server yet.');
       if (Notification.permission === 'denied') throw new Error('Notifications are blocked in browser settings. Allow them for KRAVE, then try again.');
       const permission = await Notification.requestPermission();
       if (permission !== 'granted') throw new Error('Allow notifications in the browser prompt to enable push alerts.');
@@ -1755,11 +2063,11 @@ function NotificationSettings({ onPreferencesChange }) {
         <span><strong>In-app alerts</strong><small>Show live message and safety-report alerts while KRAVE is open. Match celebrations still appear when you make a match.</small></span>
       </label>
       <label className="notification-option">
-        <input type="checkbox" checked={subscribed} onChange={(e) => e.target.checked ? enablePush() : disablePush()} disabled={busy || !supported || !config?.enabled} />
+        <input type="checkbox" checked={subscribed} onChange={(e) => e.target.checked ? enablePush() : disablePush()} disabled={busy} />
         <span><strong>Browser/device push</strong><small>{!supported ? 'Not supported by this browser.' : !config?.enabled ? 'Push setup is pending on the KRAVE server.' : 'Receive message, match, and (for admins) report alerts when KRAVE is in the background.'}</small></span>
       </label>
       <label className="notification-option">
-        <input type="checkbox" checked={preferences.email} onChange={(e) => savePreferences({ ...preferences, email: e.target.checked })} disabled={busy || !emailAvailable} />
+        <input type="checkbox" checked={preferences.email} onChange={(e) => savePreferences({ ...preferences, email: e.target.checked })} disabled={busy} />
         <span><strong>Email notifications</strong><small>{emailAvailable ? 'Generic message, match, and (for admins) report alerts. Limited to one email per alert type every 15 minutes.' : 'Requires a verified email address and configured email delivery.'}</small></span>
       </label>
       {iosDevice && <small className="notification-settings-hint">On iPhone or iPad, add KRAVE to your Home Screen before enabling push.</small>}
@@ -1768,8 +2076,29 @@ function NotificationSettings({ onPreferencesChange }) {
   );
 }
 
+// ---------------- Theme settings ----------------
+function ThemeSettings({ theme, onThemeChange }) {
+  return (
+    <section className="theme-settings">
+      <div className="theme-settings-heading"><h3>Theme</h3><p>Choose the look for KRAVE on this device.</p></div>
+      <div className="theme-options" role="group" aria-label="Choose app theme">
+        <button type="button" className={`theme-option ${theme === 'classic' ? 'selected' : ''}`} onClick={() => onThemeChange('classic')} aria-pressed={theme === 'classic'}>
+          <span className="theme-preview theme-preview-classic"><i /><i /><i /></span>
+          <span><strong>Classic</strong><small>Current dark palette with electric-blue accents</small></span>
+          {theme === 'classic' && <span className="theme-selected-mark" aria-hidden="true">✓</span>}
+        </button>
+        <button type="button" className={`theme-option ${theme === 'neon' ? 'selected' : ''}`} onClick={() => onThemeChange('neon')} aria-pressed={theme === 'neon'}>
+          <span className="theme-preview theme-preview-neon"><i /><i /><i /></span>
+          <span><strong>Neon club</strong><small>Purple-blue glow with pink-coral highlights</small></span>
+          {theme === 'neon' && <span className="theme-selected-mark" aria-hidden="true">✓</span>}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 // ---------------- Profile ----------------
-function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange }) {
+function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange, theme, onThemeChange }) {
   const [legal, setLegal] = useState(null);
   const [maxPhotos, setMaxPhotos] = useState(6);
   const [privateMediaEnabled, setPrivateMediaEnabled] = useState(false);
@@ -2049,6 +2378,7 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
       </section>
       <input ref={privatePhotoRef} type="file" accept="image/*" className="hidden-input" onChange={uploadPrivatePhoto} />
       <NotificationSettings onPreferencesChange={onNotificationPreferencesChange} />
+      <ThemeSettings theme={theme} onThemeChange={onThemeChange} />
       <section className="passkey-settings">
         <div className="gallery-head"><span>Passkeys</span><span className="gallery-count">{passkeys.length}/10</span></div>
         <p className="auth-note">Sign in securely with your device’s fingerprint, face unlock, screen lock, or security key. Keep your existing password or linked Google sign-in as a backup. For security, adding or removing a passkey requires a recent sign-in (within 15 minutes).</p>
@@ -2109,7 +2439,7 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
         {saved && <div className="success">Profile saved ✓</div>}
         <button className="btn-primary btn-block" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Save profile'}</button>
         <div className="profile-legal">
-          <button className="link-btn" onClick={() => setLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => setLegal('privacy')}>Privacy</button> · <button className="link-btn" onClick={() => setLegal('safety')}>Safety</button> · <button className="link-btn" onClick={() => setSupportOpen(true)}>Contact &amp; privacy requests</button>
+          <button className="link-btn" onClick={() => setLegal('terms')}>Terms</button> · <button className="link-btn" onClick={() => setLegal('privacy')}>Privacy</button> · <button className="link-btn" onClick={() => setLegal('safety')}>Safety</button> · <a className="link-btn" href="/faq">FAQ</a> · <button className="link-btn" onClick={() => setSupportOpen(true)}>Contact &amp; privacy requests</button>
         </div>
         {legal && <LegalScreen kind={legal} onBack={() => setLegal(null)} />}
         {supportOpen && <SupportScreen onBack={() => setSupportOpen(false)} />}
@@ -2126,12 +2456,25 @@ function ProfileScreen({ me, onUpdate, onLogout, onNotificationPreferencesChange
 
 // ---------------- App root ----------------
 export default function App() {
+  const [theme, setTheme] = useState(() => {
+    try { return localStorage.getItem('krave-theme') === 'neon' ? 'neon' : 'classic'; } catch { return 'classic'; }
+  });
+  const changeTheme = (next) => {
+    const value = next === 'neon' ? 'neon' : 'classic';
+    setTheme(value);
+    try { localStorage.setItem('krave-theme', value); } catch { /* storage may be unavailable */ }
+  };
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
   const publicLegalKind = window.location.pathname === '/privacy' ? 'privacy' : window.location.pathname === '/terms' ? 'terms' : null;
+  const publicAnnouncement = window.location.pathname === '/announcement/launch';
+  const publicFAQ = window.location.pathname === '/faq';
   const [me, setMe] = useState(null);
-  const [booting, setBooting] = useState(!publicLegalKind);
+  const [booting, setBooting] = useState(!publicLegalKind && !publicAnnouncement && !publicFAQ);
   const [tab, setTab] = useState(() => {
     const requested = new URLSearchParams(window.location.search).get('tab');
-    if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) return requested;
+    if (['discover', 'nearby', 'search', 'likes', 'matches', 'rooms', 'profile', 'live'].includes(requested)) return requested;
     if (window.location.pathname === '/live') return 'live';
     return window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover';
   });
@@ -2139,7 +2482,8 @@ export default function App() {
     if (liveHostActive && next !== 'live') return;
     setTab(next);
     const path = next === 'nearby' ? '/discover/nearby' : next === 'live' ? '/live' : '/';
-    if (window.location.pathname !== path) window.history.pushState(null, '', path);
+    const url = next === 'rooms' ? '/?tab=rooms' : path;
+    if (`${window.location.pathname}${window.location.search}` !== url) window.history.pushState(null, '', url);
   };
   const [liveHostActive, setLiveHostActive] = useState(false);
   const [chatWith, setChatWith] = useState(null);
@@ -2175,7 +2519,7 @@ export default function App() {
         return;
       }
       const requested = new URLSearchParams(window.location.search).get('tab');
-      if (['discover', 'nearby', 'search', 'likes', 'matches', 'profile', 'live'].includes(requested)) setTab(requested);
+      if (['discover', 'nearby', 'search', 'likes', 'matches', 'rooms', 'profile', 'live'].includes(requested)) setTab(requested);
       else if (window.location.pathname === '/live') setTab('live');
       else setTab(window.location.pathname === '/discover/nearby' ? 'nearby' : 'discover');
     };
@@ -2196,7 +2540,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (publicLegalKind) return undefined;
+    if (publicLegalKind || publicAnnouncement || publicFAQ) return undefined;
     // The session cookie may still be valid after a reload even though the
     // in-memory token is gone, so always ask the server who we are.
     api.me()
@@ -2204,7 +2548,7 @@ export default function App() {
       .catch(() => setToken(null))
       .finally(() => setBooting(false));
     return undefined;
-  }, [loadMatches, publicLegalKind]);
+  }, [loadMatches, publicLegalKind, publicAnnouncement, publicFAQ]);
 
   useEffect(() => {
     if (!me) {
@@ -2238,11 +2582,15 @@ export default function App() {
           showToast({ type: 'message', title: 'New message', body: 'You have a new message on KRAVE.' });
         }
       });
+      s.on('message:deleted', loadMatches);
+      s.on('conversation:cleared', loadMatches);
       s.on('match:new', (user) => {
         setMatchCelebration(user);
         loadMatches();
         refreshMe();
       });
+      s.on('likes:changed', () => refreshMe());
+      s.on('matches:changed', () => loadMatches());
       s.on('admin:report:new', (notification) => showToast(notification));
     })();
     return () => { cancelled = true; };
@@ -2291,10 +2639,22 @@ export default function App() {
   };
 
   const openChat = (userId) => setChatWith(userId);
+  const deleteConversation = async (userId, name = 'this person') => {
+    if (!window.confirm(`Delete your conversation with ${name} from your inbox? They will keep their copy.`)) return;
+    try {
+      await api.clearConversation(userId);
+      setMatches((current) => current.filter((match) => Number(match.id) !== Number(userId)));
+      if (Number(chatWithRef.current) === Number(userId)) setChatWith(null);
+    } catch (error) {
+      alert(error.message || 'Could not delete this conversation.');
+    }
+  };
   const openProfile = (user, source = 'search') => setSheetUser({ ...user, _source: source });
   const closeChat = () => { setChatWith(null); loadMatches(); };
 
+  if (publicAnnouncement) return <LaunchAnnouncement />;
   if (publicLegalKind) return <LegalScreen kind={publicLegalKind} publicPage />;
+  if (publicFAQ) return <FAQPage />;
   if (booting) return <div className="boot">Loading KRAVE…</div>;
   if (!me) return <AuthScreen onAuth={handleAuth} />;
   if (window.location.pathname === '/support') {
@@ -2336,7 +2696,7 @@ export default function App() {
           />
         )}
         {chatWith ? (
-          <ChatScreen userId={chatWith} socket={socket} me={me} onBack={closeChat} onQuotaChange={updateMeQuota} />
+          <ChatScreen userId={chatWith} socket={socket} me={me} onBack={closeChat} onQuotaChange={updateMeQuota} onOpenProfile={openProfile} onDeleteConversation={deleteConversation} />
         ) : (
           <>
             <header className="app-header">
@@ -2350,9 +2710,10 @@ export default function App() {
               {tab === 'live' && <React.Suspense fallback={<div className="live-loading">Opening KRAVE Live…</div>}><LiveScreen onLiveStatusChange={setLiveHostActive} /></React.Suspense>}
               {tab === 'search' && <SearchScreen me={me} onOpenProfile={openProfile} />}
               {tab === 'nearby' && <NearbyScreen me={me} onOpenProfile={openProfile} onGoProfile={() => navigate('profile')} />}
-              {tab === 'likes' && <LikesScreen onGoDiscover={() => navigate('discover')} />}
-              {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} />}
-              {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} />}
+              {tab === 'likes' && <LikesScreen incomingLikes={me.incoming_likes} onGoDiscover={() => navigate('discover')} />}
+              {tab === 'matches' && <MatchesScreen matches={matches} onOpenChat={openChat} onOpenProfile={openProfile} onDeleteConversation={deleteConversation} isAdmin={me.is_admin} />}
+              {tab === 'rooms' && <ChatRoomsScreen socket={socket} me={me} />}
+              {tab === 'profile' && <ProfileScreen me={me} onUpdate={refreshMe} onLogout={logout} onNotificationPreferencesChange={setNotificationPrefs} theme={theme} onThemeChange={changeTheme} />}
             </main>
             {!liveHostActive && <nav className="tabbar" aria-label="Main navigation">
               <button className={tab === 'discover' ? 'active' : ''} onClick={() => navigate('discover')} aria-current={tab === 'discover' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">🧭</span><span className="tabbar-label">Discover</span></button>
@@ -2361,6 +2722,7 @@ export default function App() {
               <button className={tab === 'search' ? 'active' : ''} onClick={() => navigate('search')} aria-current={tab === 'search' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">🔍</span><span className="tabbar-label">Search</span></button>
               <button className={tab === 'likes' ? 'active' : ''} onClick={() => navigate('likes')} aria-current={tab === 'likes' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">✧</span><span className="tabbar-label">Likes{me.incoming_likes > 0 && <em className="badge">{me.incoming_likes}</em>}</span></button>
               <button className={tab === 'matches' ? 'active' : ''} onClick={() => navigate('matches')} aria-current={tab === 'matches' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">◌</span><span className="tabbar-label">Chats{unreadTotal > 0 && <em className="badge">{unreadTotal}</em>}</span></button>
+              <button className={tab === 'rooms' ? 'active' : ''} onClick={() => navigate('rooms')} aria-current={tab === 'rooms' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">#</span><span className="tabbar-label">Rooms</span></button>
               <button className={tab === 'profile' ? 'active' : ''} onClick={() => navigate('profile')} aria-current={tab === 'profile' ? 'page' : undefined}><span className="tabbar-icon" aria-hidden="true">○</span><span className="tabbar-label">Profile</span></button>
             </nav>}
           </>

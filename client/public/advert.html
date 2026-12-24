@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KRAVE — The Party Isn't Over</title>
+<style>
+*{box-sizing:border-box}
+body{
+margin:0;background:#08060e;color:white;
+font-family:Arial,Helvetica,sans-serif;
+display:flex;align-items:center;justify-content:center;
+min-height:100dvh;flex-direction:column;
+}
+#stage{
+position:relative;
+width:min(100vw,50dvh,540px);
+aspect-ratio:9/16;
+overflow:hidden;background:#06030c;
+box-shadow:0 0 60px #a000ff30;
+container-type:inline-size;
+}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+.scene{
+position:absolute;inset:0;display:flex;
+flex-direction:column;justify-content:center;
+align-items:center;text-align:center;
+padding:7%;opacity:0;pointer-events:none;
+}
+.big{
+font-size:11cqw;font-weight:1000;
+letter-spacing:-.65cqw;line-height:.99;
+text-transform:uppercase;
+}
+.pink{
+color:#ff197c;
+text-shadow:0 0 18px #ff006e99,0 0 50px #ff006e55;
+}
+.small{
+font-size:3.3cqw;letter-spacing:.65cqw;
+font-weight:700;margin:5cqw 0;
+}
+.logo{
+font-size:23cqw;font-weight:1000;
+letter-spacing:-1.8cqw;font-style:italic;
+padding-right:2cqw;
+background:linear-gradient(115deg,#fff 8%,#ff1686 52%,#b950ff);
+background-clip:text;-webkit-background-clip:text;
+color:transparent;
+filter:drop-shadow(0 0 15px #ff007677);
+}
+.phone{
+width:43cqw;height:78cqw;
+border:.7cqw solid #d9b5ef;
+border-radius:7cqw;
+background:linear-gradient(155deg,#291038,#100417 65%,#370c39);
+box-shadow:0 0 30px #fb008888,inset 0 0 20px #a020ff44;
+display:flex;align-items:center;
+justify-content:center;flex-direction:column;
+position:relative;margin-bottom:8cqw;
+}
+.phone:before{
+content:"";position:absolute;top:2cqw;
+width:13cqw;height:3cqw;background:#07040b;
+border-radius:5cqw;
+}
+.heart{
+font-size:24cqw;color:#ff1578;
+filter:drop-shadow(0 0 15px #ff0077);
+line-height:1.1;
+}
+.phonebrand{
+font-size:8cqw;font-weight:1000;
+font-style:italic;letter-spacing:-.5cqw;
+}
+.tag{
+padding:2.5cqw 5cqw;border:1px solid #ff40a8;
+border-radius:10cqw;font-size:3.2cqw;
+letter-spacing:.45cqw;background:#ff007722;
+}
+.url{
+font-size:7.6cqw;font-weight:900;
+margin:7cqw 0 4cqw;letter-spacing:-.2cqw;
+}
+.cta{
+font-size:5cqw;font-weight:900;
+border-radius:12cqw;padding:4cqw 9cqw;
+color:white;background:linear-gradient(100deg,#ff006e,#9700ff);
+box-shadow:0 0 28px #ff006e77;
+text-decoration:none;display:inline-block;
+}
+#final.active{pointer-events:auto}
+#intro{
+position:absolute;inset:0;z-index:10;
+display:flex;flex-direction:column;
+align-items:center;justify-content:center;
+background:radial-gradient(ellipse at 50% 40%,#350c43,#090410 72%);
+text-align:center;
+}
+button{
+font-family:inherit;color:white;
+cursor:pointer;border:0;font-weight:800;
+}
+#play{
+font-size:4.3cqw;margin-top:8cqw;
+padding:4.5cqw 10cqw;border-radius:20cqw;
+background:linear-gradient(100deg,#ff006e,#a000ff);
+box-shadow:0 0 35px #ff007755;
+letter-spacing:.2cqw;
+}
+#bar{
+position:absolute;bottom:0;left:0;
+height:3px;background:#ff147c;width:0;
+z-index:5;box-shadow:0 0 10px #ff0088;
+}
+#controls{
+display:flex;justify-content:space-between;
+align-items:center;width:min(100vw,50dvh,540px);
+padding:10px 8px;font-size:12px;color:#aaa;
+}
+#controls button{
+padding:8px 12px;border-radius:6px;
+background:#24162f;font-size:12px;
+}
+#stamp{
+position:absolute;top:5%;left:6%;
+font-size:3.5cqw;font-weight:900;
+font-style:italic;letter-spacing:-.1cqw;
+opacity:.7;display:none;
+}
+#age{
+position:absolute;top:5%;right:6%;
+font-size:3cqw;opacity:.7;
+}
+#word{font-size:16cqw}
+#disclaimer{
+position:absolute;bottom:6%;font-size:2.5cqw;
+color:#baa9c9;letter-spacing:.08cqw;
+}
+</style>
+</head>
+<body>
+<main id="stage">
+<canvas id="background" width="720" height="1280"></canvas>
+<div id="stamp">KRAVE</div>
+<div id="age">18+</div>
+
+<section class="scene" id="s1">
+<div class="small">HEY, FORMER</div>
+<div class="big pink" style="font-size:21cqw">SKOUT</div>
+<div class="big">USERS...</div>
+</section>
+
+<section class="scene" id="s2">
+<div class="phone" id="phone">
+<div class="heart" id="heart">♥</div>
+<div class="phonebrand">KRAVE</div>
+</div>
+<div class="big" style="font-size:9cqw">WE MADE THIS</div>
+<div class="big pink">FOR YOU.</div>
+</section>
+
+<section class="scene" id="s3">
+<div class="small">TURN THE MUSIC UP</div>
+<div class="big">THE PARTY</div>
+<div class="big pink" style="font-size:14cqw">ISN'T</div>
+<div class="big" style="font-size:19cqw">OVER.</div>
+<div class="small">THE NIGHT IS YOURS.</div>
+</section>
+
+<section class="scene" id="s4">
+<div class="tag">AFTER DARK • 18+</div>
+<div class="big pink" id="word" style="margin:12cqw 0">FLIRT.</div>
+<div class="small">YOUR NIGHT. YOUR CHOICE.</div>
+</section>
+
+<section class="scene" id="final">
+<div class="logo">KRAVE</div>
+<div class="small" style="letter-spacing:.35cqw">WHAT DO YOU KRAVE?</div>
+<div class="url">KRAVEAPP.DATE</div>
+<a class="cta" href="https://kraveapp.date" target="_blank" rel="noopener noreferrer">JOIN NOW →</a>
+<div class="small" style="font-size:3cqw">ADULTS ONLY • 18+</div>
+<div id="disclaimer">Independent app. Not affiliated with Skout.</div>
+</section>
+
+<div id="intro">
+<div class="logo">KRAVE</div>
+<div class="small">THE PARTY ISN'T OVER.</div>
+<button id="play">▶ PLAY AD</button>
+<div class="small" style="font-size:2.7cqw;color:#bba7cb">15 SECONDS • SOUND ON</div>
+<div style="font-size:3cqw;color:#9d84a9">18+</div>
+</div>
+<div id="bar"></div>
+</main>
+
+<div id="controls">
+<button id="replay">↻ REPLAY</button>
+<span id="time">0:00 / 0:15</span>
+<button id="mute">SOUND ON</button>
+</div>
+
+<script src="/advert.js" defer></script>
+</body>
+</html>
