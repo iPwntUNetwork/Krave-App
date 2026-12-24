@@ -23,6 +23,7 @@ const db = require('./db');
 const storage = require('./storage');
 const { DEFAULTS: AI_REPLY_DEFAULTS, generateReply, getConfig: getAiReplyConfig, isValidProviderBaseUrl } = require('./ai-replies');
 const { getAiReplyDelayMs, wait: waitForAiReply } = require('./ai-reply-timing');
+const { chooseImageForRequest } = require('./ai-image-library');
 
 const app = express();
 const server = http.createServer(app);
@@ -1520,6 +1521,88 @@ app.post('/api/admin/ai-agents/:id/photos', adminAuth, writeLimiter, ah(async (r
   }
 }));
 
+function parseAiImageTags(value) {
+  const source = Array.isArray(value) ? value : String(value || '').split(',');
+  return [...new Set(source.map((tag) => String(tag).trim().toLowerCase().slice(0, 40)).filter(Boolean))].slice(0, 20);
+}
+
+function serializeAiAgentImage(image) {
+  let tags = [];
+  try { tags = JSON.parse(image.tags || '[]'); } catch { tags = []; }
+  return {
+    id: Number(image.id),
+    category: image.category,
+    description: image.description || '',
+    tags: Array.isArray(tags) ? tags : [],
+    created_at: isoTime(image.created_at),
+    url: `/api/admin/ai-agent-images/${Number(image.id)}/media`,
+  };
+}
+
+app.get('/api/admin/ai-agents/:id/images', adminAuth, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  if (!await db.get('SELECT id FROM users WHERE id = ? AND is_ai = 1', [id])) return res.status(404).json({ error: 'AI profile not found' });
+  const images = await db.all('SELECT id, category, description, tags, created_at FROM ai_agent_images WHERE user_id = ? ORDER BY id DESC', [id]);
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(images.map(serializeAiAgentImage));
+}));
+
+app.post('/api/admin/ai-agents/:id/images', adminAuth, writeLimiter, ah(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid AI profile id' });
+  if (!await db.get('SELECT id FROM users WHERE id = ? AND is_ai = 1', [id])) return res.status(404).json({ error: 'AI profile not found' });
+  const category = req.body?.category;
+  if (!['normal', 'explicit'].includes(category)) return res.status(400).json({ error: 'Choose normal or explicit for this image' });
+  const description = String(req.body?.description || '').trim().slice(0, 240);
+  const tags = parseAiImageTags(req.body?.tags);
+  const dataUrl = req.body?.dataUrl;
+  if (!dataUrl) return res.status(400).json({ error: 'Choose an image to upload' });
+  const count = Number((await db.get('SELECT COUNT(*) AS c FROM ai_agent_images WHERE user_id = ?', [id])).c);
+  if (count >= 100) return res.status(400).json({ error: 'This profile can have up to 100 shareable images' });
+  let storageKey = null;
+  try {
+    if (!storage.privateMediaEnabled()) return res.status(503).json({ error: 'Private image storage is not configured yet' });
+    storageKey = await storage.savePrivateMedia(id, dataUrl, 'private');
+    const inserted = await db.run(
+      'INSERT INTO ai_agent_images (user_id, storage_key, category, description, tags) VALUES (?, ?, ?, ?, ?)',
+      [id, storageKey, category, description, JSON.stringify(tags)]
+    );
+    const saved = await db.get('SELECT id, category, description, tags, created_at FROM ai_agent_images WHERE id = ?', [inserted.lastInsertRowid]);
+    res.status(201).json(serializeAiAgentImage(saved));
+  } catch (error) {
+    if (storageKey) await storage.deletePrivateMedia(storageKey).catch(() => {});
+    const status = error.statusCode === 400 || error.status === 413 ? (error.status || 400) : 503;
+    res.status(status).json({ error: status < 500 ? error.message : 'Image storage is temporarily unavailable' });
+  }
+}));
+
+app.delete('/api/admin/ai-agents/:id/images/:imageId', adminAuth, writeLimiter, ah(async (req, res) => {
+  const profileId = Number(req.params.id);
+  const imageId = Number(req.params.imageId);
+  if (!Number.isInteger(profileId) || profileId < 1 || !Number.isInteger(imageId) || imageId < 1) return res.status(400).json({ error: 'Choose a valid AI image' });
+  const image = await db.get('SELECT id, storage_key FROM ai_agent_images WHERE id = ? AND user_id = ?', [imageId, profileId]);
+  if (!image) return res.status(404).json({ error: 'AI image not found' });
+  await storage.deletePrivateMedia(image.storage_key);
+  await db.run('DELETE FROM ai_agent_images WHERE id = ? AND user_id = ?', [imageId, profileId]);
+  res.json({ ok: true });
+}));
+
+app.get('/api/admin/ai-agent-images/:imageId/media', adminAuth, ah(async (req, res) => {
+  const imageId = Number(req.params.imageId);
+  if (!Number.isInteger(imageId) || imageId < 1) return res.sendStatus(404);
+  const image = await db.get('SELECT storage_key FROM ai_agent_images WHERE id = ?', [imageId]);
+  if (!image) return res.sendStatus(404);
+  const media = await storage.getPrivateMedia(image.storage_key);
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  res.setHeader('Vary', 'Cookie, Authorization');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+  res.setHeader('Content-Type', media.contentType);
+  res.setHeader('Content-Disposition', 'inline');
+  res.send(media.buffer);
+}));
+
 app.post('/api/admin/users/:id/remove-content', adminAuth, writeLimiter, ah(async (req, res) => {
   const userId = Number(req.params.id);
   const field = req.body?.field;
@@ -2150,10 +2233,31 @@ async function createAiReplyForLatest(aiUserId, memberId) {
   const currentProfile = await db.get('SELECT is_ai, is_hidden_from_discover FROM users WHERE id = ?', [aiUserId]);
   if (Number(latestNow?.id) !== Number(latest.id) || !currentProfile?.is_ai || currentProfile.is_hidden_from_discover || (await blockedIds(memberId)).has(aiUserId)) return null;
 
-  const info = await db.run(
-    'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, 0, NULL)',
-    [aiUserId, memberId, replyText]
-  );
+  let imageKey = null;
+  try {
+    const recipient = await db.get('SELECT age, age_confirmed_at FROM users WHERE id = ?', [memberId]);
+    const availableImages = await db.all(
+      'SELECT id, category, description, tags, storage_key FROM ai_agent_images WHERE user_id = ? ORDER BY id',
+      [aiUserId]
+    );
+    const selectedImage = chooseImageForRequest(latest.text, availableImages, {
+      adultEligible: Number(recipient?.age) >= 18 && Boolean(recipient?.age_confirmed_at),
+    });
+    if (selectedImage) imageKey = await storage.copyPrivateMedia(aiUserId, selectedImage.storage_key, 'message-images');
+  } catch (error) {
+    console.warn('[ai-image] Could not attach a managed-profile image:', String(error?.message || 'storage error').slice(0, 250));
+  }
+
+  let info;
+  try {
+    info = await db.run(
+      'INSERT INTO messages (sender_id, receiver_id, text, is_unmatched, image_key) VALUES (?, ?, ?, 0, ?)',
+      [aiUserId, memberId, replyText, imageKey]
+    );
+  } catch (error) {
+    if (imageKey) await storage.deletePrivateMedia(imageKey).catch(() => {});
+    throw error;
+  }
   const stored = await db.get('SELECT * FROM messages WHERE id = ?', [info.lastInsertRowid]);
   const payload = { ...publicMessage(stored), created_at: isoTime(stored.created_at), conversationWith: aiUserId };
   io.to(`user:${memberId}`).emit('message:new', payload);

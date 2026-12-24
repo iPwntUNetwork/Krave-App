@@ -81,6 +81,16 @@ CREATE TABLE IF NOT EXISTS private_photos (
   UNIQUE(user_id, slot)
 );
 CREATE INDEX IF NOT EXISTS idx_private_photos_user ON private_photos(user_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_agent_images (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  storage_key TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL CHECK(category IN ('normal', 'explicit')),
+  description TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_agent_images_user_category ON ai_agent_images(user_id, category, id);
 CREATE TABLE IF NOT EXISTS likes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -380,6 +390,16 @@ CREATE TABLE IF NOT EXISTS private_photos (
   UNIQUE(user_id, slot)
 );
 CREATE INDEX IF NOT EXISTS idx_private_photos_user ON private_photos(user_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_agent_images (
+  id SERIAL PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  storage_key TEXT NOT NULL UNIQUE,
+  category TEXT NOT NULL CHECK(category IN ('normal', 'explicit')),
+  description TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  created_at TIMESTAMPTZ DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_agent_images_user_category ON ai_agent_images(user_id, category, id);
 CREATE TABLE IF NOT EXISTS likes (
   id SERIAL PRIMARY KEY,
   from_user INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { api } from './api';
+import { api, getProtectedMediaUrl } from './api';
 
 const EMPTY_AI_FORM = { name: '', age: '25', gender: 'Female', city: '', showMe: 'everyone', bio: '', interests: '', operatorNotes: '', replyInstructions: '', active: true };
 const EMPTY_AI_SETTINGS = {
@@ -29,6 +29,27 @@ function reportIsOpen(report) {
   return !Number(report.resolved);
 }
 
+function imageFileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    if (!file?.type?.startsWith('image/')) return reject(new Error('Choose an image file.'));
+    const objectUrl = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext('2d');
+      if (!context) return reject(new Error('Could not process this image.'));
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      resolve(canvas.toDataURL('image/jpeg', 0.86));
+    };
+    image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Could not read this image.')); };
+    image.src = objectUrl;
+  });
+}
+
 export default function AdminPanel({ onClose }) {
   const [tab, setTab] = useState('reports');
   const [reports, setReports] = useState([]);
@@ -56,6 +77,10 @@ export default function AdminPanel({ onClose }) {
   const [selectedPhotoId, setSelectedPhotoId] = useState(null);
   const [aiAgents, setAiAgents] = useState([]);
   const [aiLoading, setAiLoading] = useState(false);
+  const [aiImagesFor, setAiImagesFor] = useState(null);
+  const [aiImages, setAiImages] = useState([]);
+  const [aiImagesLoading, setAiImagesLoading] = useState(false);
+  const [aiImageDraft, setAiImageDraft] = useState({ category: 'normal', description: '', tags: '' });
   const [aiSettings, setAiSettings] = useState(EMPTY_AI_SETTINGS);
   const [aiSettingsLoading, setAiSettingsLoading] = useState(false);
   const [aiSettingsSaving, setAiSettingsSaving] = useState(false);
@@ -228,6 +253,50 @@ export default function AdminPanel({ onClose }) {
       setAiAgents((current) => current.map((row) => row.id === agentId ? updated : row));
       setNotice('AI profile photo uploaded.');
     } catch (err) { setError(err.message || 'Could not upload this AI profile photo.'); }
+    finally { setBusyKey(''); }
+  };
+
+  const toggleAiImageLibrary = async (agentId) => {
+    if (aiImagesFor === agentId) {
+      setAiImagesFor(null);
+      setAiImages([]);
+      return;
+    }
+    setAiImagesFor(agentId);
+    setAiImages([]);
+    setAiImagesLoading(true);
+    setError('');
+    try { setAiImages(await api.adminAiAgentImages(agentId)); }
+    catch (err) { setError(err.message || 'Could not load this profile’s shareable images.'); }
+    finally { setAiImagesLoading(false); }
+  };
+
+  const uploadAiLibraryImage = async (agentId, event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setBusyKey(`ai-library-upload:${agentId}`);
+    setError('');
+    setNotice('');
+    try {
+      const dataUrl = await imageFileToDataUrl(file);
+      const image = await api.adminUploadAiAgentImage(agentId, { ...aiImageDraft, dataUrl });
+      if (aiImagesFor === agentId) setAiImages((current) => [image, ...current]);
+      setNotice(`${image.category === 'explicit' ? 'Explicit' : 'Normal'} image added to the share library.`);
+    } catch (err) { setError(err.message || 'Could not upload this shareable image.'); }
+    finally { setBusyKey(''); }
+  };
+
+  const deleteAiLibraryImage = async (agentId, image) => {
+    if (!window.confirm(`Remove this ${image.category} shareable image? Already sent chat copies will remain in those conversations.`)) return;
+    setBusyKey(`ai-library-delete:${image.id}`);
+    setError('');
+    setNotice('');
+    try {
+      await api.adminDeleteAiAgentImage(agentId, image.id);
+      setAiImages((current) => current.filter((row) => row.id !== image.id));
+      setNotice('Image removed from the share library.');
+    } catch (err) { setError(err.message || 'Could not remove this image.'); }
     finally { setBusyKey(''); }
   };
 
@@ -594,9 +663,27 @@ export default function AdminPanel({ onClose }) {
                       <button className="btn-ghost" onClick={() => editAiAgent(agent)}>Edit account setup</button>
                       <button className="btn-ghost" onClick={() => togglePhotos(agent.id)} disabled={photosLoading}>{photosFor === agent.id ? 'Hide photos' : 'Review photos'}</button>
                       <label className="moderation-ai-upload">{busyKey === `ai-photo:${agent.id}` ? 'Uploading…' : 'Add photo'}<input type="file" accept="image/*" onChange={(event) => uploadAiPhoto(agent.id, event)} disabled={busyKey === `ai-photo:${agent.id}`} /></label>
+                      <button className="btn-ghost" onClick={() => toggleAiImageLibrary(agent.id)}>{aiImagesFor === agent.id ? 'Hide share library' : 'Manage shareable images'}</button>
                       <button className={agent.active ? 'moderation-danger' : 'moderation-success'} onClick={() => toggleAiAgent(agent)} disabled={busyKey === `ai-status:${agent.id}`}>{busyKey === `ai-status:${agent.id}` ? 'Saving…' : agent.active ? 'Pause profile' : 'Activate profile'}</button>
                     </div>
                     {photosFor === agent.id && <PhotoReview userId={agent.id} photos={photos} loading={photosLoading} busyKey={busyKey} onRemove={removePhoto} />}
+                    {aiImagesFor === agent.id && <section className="moderation-ai-image-library">
+                      <h4>Images she can share</h4>
+                      <p>These are finished images she can attach to a chat reply. Add a short description and tags so requests such as “beach selfie” can match the right image. Explicit images are only selected when an adult member asks for nude/explicit content.</p>
+                      <div className="moderation-ai-image-upload-form">
+                        <label>Category<select value={aiImageDraft.category} onChange={(event) => setAiImageDraft((current) => ({ ...current, category: event.target.value }))}><option value="normal">Normal</option><option value="explicit">Explicit (nudes)</option></select></label>
+                        <label>Description<input value={aiImageDraft.description} maxLength={240} onChange={(event) => setAiImageDraft((current) => ({ ...current, description: event.target.value }))} placeholder="For example, smiling at the beach" /></label>
+                        <label>Tags <small>Comma-separated</small><input value={aiImageDraft.tags} maxLength={500} onChange={(event) => setAiImageDraft((current) => ({ ...current, tags: event.target.value }))} placeholder="beach, selfie, sunset" /></label>
+                        <label className="moderation-ai-upload">{busyKey === `ai-library-upload:${agent.id}` ? 'Uploading…' : 'Upload image'}<input type="file" accept="image/*" onChange={(event) => uploadAiLibraryImage(agent.id, event)} disabled={busyKey === `ai-library-upload:${agent.id}`} /></label>
+                      </div>
+                      {aiImagesLoading && <div className="moderation-photo-loading"><span className="moderation-spinner" /> Loading shareable images…</div>}
+                      {!aiImagesLoading && aiImages.length === 0 && <div className="moderation-photo-empty">No shareable images uploaded yet.</div>}
+                      <div className="moderation-ai-image-grid">{aiImages.map((image) => <article className="moderation-ai-image-card" key={image.id}>
+                        <AiLibraryImagePreview image={image} />
+                        <div><strong>{image.category === 'explicit' ? 'Explicit' : 'Normal'}</strong>{image.description && <span>{image.description}</span>}{image.tags?.length > 0 && <small>{image.tags.join(', ')}</small>}</div>
+                        <button className="moderation-danger" onClick={() => deleteAiLibraryImage(agent.id, image)} disabled={busyKey === `ai-library-delete:${image.id}`}>{busyKey === `ai-library-delete:${image.id}` ? 'Removing…' : 'Remove image'}</button>
+                      </article>)}</div>
+                    </section>}
                   </article>
                 ))}
               </div>}
@@ -646,6 +733,16 @@ export default function AdminPanel({ onClose }) {
       </section>
     </div>
   );
+}
+
+function AiLibraryImagePreview({ image }) {
+  const [src, setSrc] = useState('');
+  useEffect(() => {
+    let active = true;
+    getProtectedMediaUrl(image.url).then((url) => { if (active) setSrc(url); }).catch(() => {});
+    return () => { active = false; };
+  }, [image.url]);
+  return src ? <img src={src} alt={`Managed ${image.category} image`} loading="lazy" /> : <div className="moderation-ai-image-placeholder">Loading image…</div>;
 }
 
 function PhotoReview({ userId, photos, loading, busyKey, onRemove, selectable = false, selectedPhotoId = null, onSelectPhoto }) {

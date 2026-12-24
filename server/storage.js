@@ -130,6 +130,31 @@ async function savePrivateMedia(userId, dataUrl, category) {
   return key;
 }
 
+async function copyPrivateMedia(userId, sourceKey, category = 'message-images') {
+  if (category !== 'message-images') throw invalidImage('Unsupported private image type');
+  const source = assertPrivateKey(sourceKey);
+  const media = await getPrivateMedia(source);
+  const extension = media.contentType === 'image/jpeg' ? 'jpg' : media.contentType === 'image/png' ? 'png' : 'webp';
+  const key = `message-images/u${Number(userId)}-${Date.now()}-${crypto.randomBytes(8).toString('hex')}.${extension}`;
+  if (driver === 'r2') {
+    if (!privateMediaEnabled()) throw privateMediaError();
+    await r2.send(new PutObjectCommand({
+      Bucket: privateBucket,
+      Key: key,
+      Body: media.buffer,
+      ContentLength: media.buffer.length,
+      ContentType: media.contentType,
+      CacheControl: 'private, no-store',
+    }));
+  } else {
+    const destination = path.resolve(privateDir, key);
+    if (!destination.startsWith(`${path.resolve(privateDir)}${path.sep}`)) throw new Error('Invalid private media path');
+    await fs.promises.mkdir(path.dirname(destination), { recursive: true });
+    await fs.promises.writeFile(destination, media.buffer, { flag: 'wx' });
+  }
+  return key;
+}
+
 async function getPrivateMedia(rawKey) {
   const key = assertPrivateKey(rawKey);
   if (driver === 'r2') {
@@ -203,4 +228,4 @@ async function deletePhoto(url) {
   await r2.send(new DeleteObjectCommand({ Bucket: process.env.R2_BUCKET, Key: key }));
 }
 
-module.exports = { driver, privateMediaEnabled, savePhoto, savePrivateMedia, getPrivateMedia, deletePrivateMedia, migrateLocalPhoto, deletePhoto };
+module.exports = { driver, privateMediaEnabled, savePhoto, savePrivateMedia, copyPrivateMedia, getPrivateMedia, deletePrivateMedia, migrateLocalPhoto, deletePhoto };
